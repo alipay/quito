@@ -379,7 +379,7 @@ class TimeSeriesDataset(Dataset):
         # Extract numeric features
         numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
         # Remove item_id if present (used for grouping, not features)
-        if 'item_id' in numeric_cols:
+        if 'item_id' in df.columns:
             # make the data 3D of shape (n_item_id, n_rows, n_cols), assume each item_id has same length
             if self.ids: # getting dataframe with only ids
                 df = df[df['item_id'].isin(self.ids)]
@@ -389,9 +389,10 @@ class TimeSeriesDataset(Dataset):
             single_id_df = df_sorted[df_sorted['item_id'] == unique_ids[0]].reset_index(drop=True)
             n_ids = len(unique_ids)
             n_rows_per_id = len(single_id_df)
-            n_cols = len(numeric_cols) - 1
-            numeric_cols.remove('item_id')
-            id_mask = df_sorted['item_id'].values
+            if 'item_id' in numeric_cols:
+                numeric_cols.remove('item_id')
+            n_cols = len(numeric_cols)
+            id_mask = df_sorted['item_id'].to_numpy()
         else:
             df_sorted = df.sort_values([self.date_col])
             single_id_df = df_sorted.reset_index(drop=True)
@@ -400,6 +401,17 @@ class TimeSeriesDataset(Dataset):
             n_cols = len(numeric_cols)
             unique_ids = None
             id_mask = None
+
+        reference_times = single_id_df[self.date_col].reset_index(drop=True)
+        groups = df_sorted.groupby('item_id', dropna=False) if unique_ids is not None else [(None, df_sorted)]
+        for item_id, item_df in groups:
+            timestamps = item_df[self.date_col].reset_index(drop=True)
+            if len(timestamps) != n_rows_per_id:
+                raise ValueError(f"item_id {item_id!r} has a different number of rows")
+            if not timestamps.equals(reference_times):
+                raise ValueError(f"item_id {item_id!r} has a different timestamp sequence")
+            if self.global_test_point is not None and (timestamps == self.global_test_point).sum() != 1:
+                raise ValueError(f"item_id {item_id!r} must contain global_test_point {self.global_test_point!r} exactly once")
 
         if 'cluster' in numeric_cols:
             n_cols = n_cols - 1

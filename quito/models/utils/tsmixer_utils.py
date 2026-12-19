@@ -476,8 +476,10 @@ class TSMixer(nn.Module):
         Returns:
             nn.Sequential: Sequential container of mixer layers.
         """
+        if num_blocks < 1:
+            raise ValueError("num_blocks must be at least 1")
         output_channels = output_channels if output_channels is not None else input_channels
-        channels = [input_channels] * (num_blocks - 1) + [output_channels]
+        channels = [input_channels] * num_blocks + [output_channels]
 
         return nn.Sequential(
             *[

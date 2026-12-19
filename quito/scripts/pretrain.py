@@ -23,6 +23,7 @@ from quito.config.auto import AutoConfig
 from quito.config.training import TaskType, ModeType
 from quito.models.auto import AutoModel
 from quito.trainers.auto import AutoTrainer
+from quito.trainers.ddp import LossWrapper
 from quito.utils.distributed import setup, DistributedGroupManager
 from quito.utils.common import set_seed
 from quito.datasets import load_datasets
@@ -112,7 +113,7 @@ def main(config=None):
         if torch.cuda.is_available():
             model = model.to(local_rank)
             if world_size > 1:
-                model = DDP(model, device_ids=[local_rank],
+                model = DDP(LossWrapper(model), device_ids=[local_rank],
                             find_unused_parameters=training_config.ddp_find_unused_parameters)
         else:
             # CPU mode, no DDP wrapping needed for single process, or use specialized CPU DDP if needed
