@@ -19,6 +19,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from quito.config.training import TrainerConfig, StrategyType, OptimizerType, SchedulerType
 from quito.models.base import BaseModel
+from quito.trainers.ddp import LossWrapper
 from quito.utils.distributed import rank_zero_only
 
 
@@ -127,8 +128,9 @@ class BaseTrainer(ABC):
 
     @property
     def actual_model(self):
-        """Get the actual model, unwrapping DDP if needed."""
-        return self.model.module if hasattr(self.model, 'module') else self.model
+        """Get the original model for evaluation and checkpoint compatibility."""
+        model = self.model.module if hasattr(self.model, 'module') else self.model
+        return model.model if isinstance(model, LossWrapper) else model
     
     def get_optimizer(self) -> torch.optim.Optimizer:
         """

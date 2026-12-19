@@ -1,4 +1,5 @@
 import torch
+from torch.nn.parallel import DistributedDataParallel
 from typing import Dict, Tuple
 
 from quito.trainers.base import BaseTrainer
@@ -13,6 +14,8 @@ class NaiveTrainer(BaseTrainer):
     
     def _training_step(self, batch: Dict[str, torch.Tensor]) -> torch.Tensor:
         """Perform a single training step."""
+        if isinstance(self.model, DistributedDataParallel):
+            return self.model(batch)
         return self.actual_model.train_step(batch)
     
     def _evaluation_step(self, batch: Dict[str, torch.Tensor]) -> Tuple[Dict[str, torch.Tensor], torch.Tensor]:
