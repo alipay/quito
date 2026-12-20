@@ -200,7 +200,7 @@ class DataConfig(BaseConfig):
         normalize (bool, optional): Whether to normalize time series data.
             Defaults to True.
         global_test_point (str, optional): Global test point timestamp for
-            temporal splitting. Format: 'YYYY-MM-DD HH:MM:SS'. Defaults to '2024-09-01 00:00:00'.
+            temporal splitting. Format: 'YYYY-MM-DD HH:MM:SS'. Defaults to '2023-07-28 00:00:00'.
         batch_size (int, optional): Batch size for data loading. Defaults to 32.
         shuffle (bool, optional): Whether to shuffle training data. Defaults to True.
         num_workers (int, optional): Number of data loading workers. Defaults to 4.
@@ -215,7 +215,8 @@ class DataConfig(BaseConfig):
     forecast_horizon: int = 24
     features: str = "MS"  # M: multivariate->multivariate, S: univariate->univariate, MS: multivariate->univariate
     normalize: bool = True
-    global_test_point: str = '2024-09-01 00:00:00'
+    global_test_point: str = '2023-07-28 00:00:00'
+    allow_nonstandard_protocol: bool = False
     
     # Data loading
     batch_size: int = 32
@@ -282,6 +283,8 @@ def create_data_config(config: DictConfig):
                              forecast_horizon=common_config.forecast_horizon,
                              features=common_config.features,
                              normalize=common_config.normalize,
+                             global_test_point=common_config.global_test_point,
+                             allow_nonstandard_protocol=common_config.get("allow_nonstandard_protocol", False),
                              batch_size=training_config.batch_size,
                              pin_memory=training_config.pin_memory,
                              num_workers=training_config.num_workers,
