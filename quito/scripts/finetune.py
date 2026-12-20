@@ -28,6 +28,7 @@ from quito.trainers.ddp import LossWrapper
 from quito.utils.distributed import setup, DistributedGroupManager
 from quito.utils.common import set_seed
 from quito.datasets import load_datasets
+from quito.protocol import check_benchmark_protocol
 
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -85,6 +86,7 @@ def main(config=None):
     # load config
     data_config, model_config, training_config = AutoConfig.from_config(config, rank=rank, world_size=world_size,
                                                                         local_rank=local_rank)
+    check_benchmark_protocol(data_config)
 
     # overriding seed in config with args if it exists
     if args.seed is not None:

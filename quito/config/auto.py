@@ -204,6 +204,7 @@ class AutoConfig:
                                  shuffle=training_config.shuffle,
                                  dataset_configs=dataset_configs,
                                  global_test_point=common_config.global_test_point,
+                                 allow_nonstandard_protocol=common_config.get("allow_nonstandard_protocol", False),
                                  )
         return data_config
 

@@ -434,7 +434,8 @@ class TimeSeriesDataset(Dataset):
         ts_series = df_sorted[self.date_col] # (n_rows, 1)
         mean = np.mean(data[:, :train_size, :], axis=1, keepdims=True)
         std = np.std(data[:, :train_size, :], axis=1, keepdims=True) + 1e-8
-        data = (data - mean) / std
+        if self.normalize:
+            data = (data - mean) / std
         # Time features
         time_features = self._process_time_features(ts_series) # L * n_ids, num_time_features
         time_features = time_features.reshape(n_ids, n_rows_per_id, -1)

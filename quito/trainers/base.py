@@ -19,7 +19,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from quito.config.training import TrainerConfig, StrategyType, OptimizerType, SchedulerType
 from quito.models.base import BaseModel
-from quito.trainers.ddp import LossWrapper
+from quito.trainers.ddp import LossWrapper, DistributedEvalSampler
 from quito.utils.distributed import rank_zero_only
 
 
@@ -324,7 +324,7 @@ class BaseTrainer(ABC):
         """
         Get dataloader for evaluation with automatic distributed sampler attachment.
         
-        Creates a DataLoader for evaluation. Automatically uses DistributedSampler
+        Creates a DataLoader for evaluation. Automatically uses a non-padding sampler
         if distributed training is initialized. Evaluation is never shuffled.
         
         Args:
@@ -334,9 +334,9 @@ class BaseTrainer(ABC):
             DataLoader: Configured evaluation dataloader, or None if ds is None.
         """
         if ds:
-            # Use DistributedSampler only if distributed training is initialized
+            # Partition without padding when distributed training is initialized
             if dist.is_initialized() and self.world_size > 1:
-                sampler = DistributedSampler(ds, shuffle=False)
+                sampler = DistributedEvalSampler(ds, rank=dist.get_rank(), num_replicas=self.world_size)
             else:
                 sampler = None
             
@@ -347,7 +347,7 @@ class BaseTrainer(ABC):
                 num_workers=self.config.num_workers,
                 pin_memory=self.config.pin_memory,
                 sampler=sampler,
-                drop_last=self.config.drop_last
+                drop_last=False
             )
 
         return None
@@ -790,7 +790,7 @@ class BaseTrainer(ABC):
         
         self.model.eval()
         total_loss_dict = {}
-        num_batches = 0
+        n_samples = 0
         if self.current_eval_progress_bar is not None:
             self.current_eval_progress_bar.close()
 
@@ -802,14 +802,18 @@ class BaseTrainer(ABC):
         dataloader = self.current_eval_progress_bar if self.current_eval_progress_bar else self.eval_dataloader
         for idx, batch in enumerate(dataloader):
             loss_dict, predictions = self._evaluation_step(batch)
+            target = batch.get("y")
+            if target is None:
+                target = next(value for value in batch.values() if torch.is_tensor(value))
+            batch_size = target.shape[0]
             for k, v in loss_dict.items():
                 v = v.item() if torch.is_tensor(v) else v
                 if k not in total_loss_dict:
-                    total_loss_dict[k] = v
+                    total_loss_dict[k] = v * batch_size
                 else:
-                    total_loss_dict[k] += v
+                    total_loss_dict[k] += v * batch_size
                     
-            num_batches += 1
+            n_samples += batch_size
             if self.config.save_eval_results_top_k > 0:
                 save_obj = {}
                 save_obj.update(loss_dict)
@@ -817,14 +821,22 @@ class BaseTrainer(ABC):
                 save_obj['predictions'] = predictions
                 self._save_eval_results(save_obj, idx)
         
-        for k, v in total_loss_dict.items():
-            v = v / num_batches if num_batches > 0 else 0.0
-            if self.config.sync_score or sync_score:
-                # sync across devices
-                v = self._sync_metric(v)
+        if self.config.sync_score or sync_score:
+            if dist.is_initialized() and self.world_size > 1:
+                # Include keys from nonempty ranks when a rank has no samples.
+                rank_keys = [None] * self.world_size
+                dist.all_gather_object(rank_keys, list(total_loss_dict))
+                keys = list(dict.fromkeys(k for keys in rank_keys for k in keys))
+                totals = torch.tensor(
+                    [total_loss_dict.get(k, 0.0) for k in keys] + [n_samples],
+                    dtype=torch.float64, device=self.device,
+                )
+                dist.all_reduce(totals, op=dist.ReduceOp.SUM)
+                total_loss_dict = dict(zip(keys, totals[:-1].tolist()))
+                n_samples = totals[-1].item()
+        total_loss_dict = {k: v / n_samples if n_samples else 0.0
+                           for k, v in total_loss_dict.items()}
 
-            total_loss_dict[k] = v
-        
         if self.current_eval_progress_bar is not None:
             self.current_eval_progress_bar.close()
 

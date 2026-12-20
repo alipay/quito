@@ -19,7 +19,7 @@ from pathlib import Path
 import torch
 from omegaconf import OmegaConf, DictConfig
 from torch.utils.data import DataLoader
-import ray
+import math
 from typing import Dict, Any
 import traceback
 from copy import deepcopy
@@ -33,6 +33,7 @@ from quito.models import AutoModel
 from quito.utils.distributed import setup
 from quito.utils.common import set_seed
 from quito.datasets import load_datasets
+from quito.protocol import check_benchmark_protocol
 
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -70,7 +71,6 @@ def parse_args():
     return parser.parse_args()
 
 
-@ray.remote
 class ModelEvaluator:
     """
     Ray Actor for distributed model evaluation.
@@ -181,6 +181,7 @@ class ModelEvaluator:
                 "user_id": user_id,
                 "metrics": {},
                 "n_samples": 0,
+                "error": str(e),
                 "eval_time": 0
             }
 
@@ -193,14 +194,64 @@ class ModelEvaluator:
         }
 
 
+class CheckpointResultsError(ValueError):
+    """Invalid checkpoint results, with details for the failure report."""
+
+    def __init__(self, failures):
+        self.failures = failures
+        super().__init__(str(failures))
+
+
+def aggregate_checkpoint_results(results_dict, n_ckpts):
+    """Validate every trace before averaging metrics over checkpoints."""
+    failures = []
+    aggregated = []
+    for user_id, results in results_dict.items():
+        def fail(index, reason):
+            failures.append({"user_id": user_id, "ckpt_index": index, "reason": reason})
+
+        if len(results) != n_ckpts:
+            for index in range(len(results), n_ckpts):
+                fail(index, "Missing checkpoint result")
+            if len(results) > n_ckpts:
+                fail(n_ckpts, "Too many checkpoint results")
+        keys = set(results[0]['metrics']) if results else set()
+        for index, result in enumerate(results):
+            if 'error' in result:
+                fail(index, result['error'])
+            if result['n_samples'] <= 0:
+                fail(index, "n_samples must be positive")
+            metrics = result['metrics']
+            if not metrics or set(metrics) != keys:
+                fail(index, "Missing or inconsistent metric keys")
+            for key, value in metrics.items():
+                if not math.isfinite(value):
+                    fail(index, f"Non-finite metric: {key}")
+        if results:
+            aggregated.append({
+                "user_id": user_id,
+                "metrics": {key: mean(r['metrics'][key] for r in results)
+                            for key in keys} if not failures else {},
+                "n_samples": mean(r['n_samples'] for r in results),
+                "eval_time": mean(r['eval_time'] for r in results),
+                "per_ckpt_metrics": [dict(r['metrics']) for r in results],
+            })
+    if failures:
+        raise CheckpointResultsError(failures)
+    return aggregated
+
+
 def main():
     """Main testing function."""
+    import ray
+
     args = parse_args()
     # get evaluation setup
     config, output_dir = setup(args.config_path, mode=TaskType.EVALUATE)
     # load config
     data_config, model_config, training_config = AutoConfig.from_config(config=config, rank=-1, world_size=-1,
                                                                         local_rank=-1)
+    check_benchmark_protocol(data_config)
     num_workers = max(1, args.num_processes)
     if args.use_gpu:
         # initialize ray cluster for distributed training
@@ -218,9 +269,9 @@ def main():
         )
         dataset_refs = [ray.put(ds) for ds in datasets]
         if args.use_gpu:
-            evaluator_cls = ModelEvaluator.options(num_gpus=1)
+            evaluator_cls = ray.remote(ModelEvaluator).options(num_gpus=1)
         else:
-            evaluator_cls = ModelEvaluator.options(num_cpus=1)
+            evaluator_cls = ray.remote(ModelEvaluator).options(num_cpus=1)
 
         ckpts = model_config.checkpoint_path
         assert ckpts, 'One of checkpoint_path or pretrained_model_name_or_path must be provided'
@@ -264,7 +315,14 @@ def main():
             # Collect results with progress tracking
             logging.info("Starting evaluation")
             for future_idx, future in enumerate(futures):
-                result = ray.get(future)  # 5 min timeout per task
+                try:
+                    result = ray.get(future)
+                except Exception as exc:
+                    result = {
+                        "user_id": results_metadata[future_idx]["user_id"],
+                        "metrics": {}, "n_samples": 0, "eval_time": 0,
+                        "error": str(exc),
+                    }
                 if result['user_id'] in results_dict:
                     results_dict[result['user_id']].append(result)
                 else:
@@ -273,22 +331,14 @@ def main():
                 if (future_idx + 1) % max(1, len(futures) // 10) == 0:
                     logging.info(f"Progress: {future_idx + 1}/{len(futures)} evaluations complete")
 
-        results_lst = []
-        for _, results in results_dict.items():
-            agg_dict = {}
-            for k in results[0]:
-                if k == 'metrics':
-                    metric_dict = {}
-                    for metric in results[0]['metrics']:
-                        metric_dict[metric] = mean([r['metrics'][metric] for r in results])
-
-                    agg_dict[k] = metric_dict
-                else:
-                    agg_dict[k] = mean([r[k] for r in results])
-
-            results_lst.append(agg_dict)
-
         model_name = model_config.model_name
+        try:
+            results_lst = aggregate_checkpoint_results(results_dict, len(ckpts))
+        except CheckpointResultsError as exc:
+            with open(os.path.join(output_dir, f'eval_failures_{model_name}.json'), 'w') as f:
+                json.dump(exc.failures, f)
+            raise RuntimeError("Evaluation failed; see eval_failures report") from exc
+
         with open(os.path.join(output_dir, f'eval_results_{model_name}.json'), 'w') as f:
             final_results = {'final_results': results_lst, 'model_name': model_name}
             json.dump(final_results, f)

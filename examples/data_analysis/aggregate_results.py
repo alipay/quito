@@ -14,11 +14,35 @@ import json
 import pandas as pd
 import numpy as np
 import argparse
+import re
+import warnings
 
 from glob import glob
 
 
-def parse_single_results(results_path, item_csv):
+def pick_latest_trial(trials):
+    """Pick a ver_N directory by its numeric trial number."""
+    numbered = [(int(match.group(1)), trial) for trial in trials
+                if (match := re.fullmatch(r"ver_(\d+)", os.path.basename(trial)))]
+    return max(numbered)[1] if numbered else None
+
+
+def check_results(result_df, expected_ids, allow_incomplete=False):
+    """Require finite metrics and the expected panel membership."""
+    metric_cols = result_df.columns.difference(['item_id', 'group_name'])
+    if not np.isfinite(result_df[metric_cols].to_numpy(dtype=float)).all():
+        raise ValueError("Non-finite metric in results")
+    actual = set(result_df['item_id'])
+    expected = set(expected_ids)
+    if actual != expected:
+        message = f"Unexpected item_ids: missing={expected - actual}, extra={actual - expected}"
+        if allow_incomplete:
+            warnings.warn(message)
+        else:
+            raise ValueError(message)
+
+
+def parse_single_results(results_path, item_csv, allow_incomplete=False):
     with open(results_path, 'r') as f:
         results_json = json.load(f)
     # flatten results json
@@ -28,9 +52,10 @@ def parse_single_results(results_path, item_csv):
         new_dict.update(i['metrics'])
         flatten_lst.append(new_dict)
 
-    result_df = pd.DataFrame(flatten_lst)
+    result_df = pd.DataFrame(flatten_lst, columns=['user_id'] + sorted({
+        key for row in flatten_lst for key in row if key != 'user_id'}))
     metrics_cols = result_df.columns[~result_df.columns.isin(['user_id'])]
-    mapping = item_csv[['group_name']].to_dict()
+    mapping = item_csv.set_index('item_id')[['group_name']].to_dict()
     result_df['group_name'] = result_df['user_id'].map(mapping['group_name'])
     result_df = result_df.rename(columns={'user_id': 'item_id'})
 
@@ -46,6 +71,7 @@ def parse_single_results(results_path, item_csv):
     #     'median': median_df
     # }
 
+    check_results(result_df, item_csv['item_id'], allow_incomplete)
     return result_df
 
 
@@ -89,6 +115,8 @@ def main():
         default='./outputs/aggregated_results'
     )
 
+    parser.add_argument("--allow_incomplete", action="store_true",
+                        help="Warn instead of failing on unexpected item_ids")
     args = parser.parse_args()
 
     print(f'Aggregating results for {args.lw}_{args.fh}_{args.features}')
@@ -113,10 +141,9 @@ def main():
     for model in models:
         setting = f'{args.lw}_{args.fh}_{args.features}'
         pattern = os.path.join(args.results_dir, model, setting, 'EVALUATE', 'ver_*')
-        trials = sorted(glob(pattern))
-        if trials:
+        trial = pick_latest_trial(glob(pattern))
+        if trial:
             # get the latest trial results
-            trial = trials[-1]
             results_pattern = os.path.join(trial, f'eval_results_*.json')
             results_paths = glob(results_pattern)
             if not results_paths:
@@ -130,7 +157,7 @@ def main():
                 f"Model {model} does not have any trials starts with ver_ in the input directory {pattern}, SKIPPING!!!!")
             continue
 
-        results_df = parse_single_results(results_path, item_csv)
+        results_df = parse_single_results(results_path, item_csv, args.allow_incomplete)
         results_df['model'] = model
         results_df_lst.append(results_df)
 

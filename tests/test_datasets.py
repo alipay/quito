@@ -18,7 +18,7 @@ def _frame(string_ids=False):
     return pd.concat(items, ignore_index=True)
 
 
-def _load(frame, monkeypatch, tmp_path, mode=ModeType.TRAIN, cutoff='2024-01-07 16:00:00'):
+def _load(frame, monkeypatch, tmp_path, mode=ModeType.TRAIN, cutoff='2024-01-07 16:00:00', normalize=True):
     monkeypatch.setattr(pd, 'read_parquet', lambda path: frame.copy())
     config = DatasetConfig(
         train_ratio=0.6, valid_ratio=0.2, test_ratio=0.2,
@@ -28,7 +28,7 @@ def _load(frame, monkeypatch, tmp_path, mode=ModeType.TRAIN, cutoff='2024-01-07 
     return TimeSeriesDataset(
         data_dir=str(tmp_path), seq_len=12, decoder_label_len=4,
         forecast_horizon=6, features=Features.M, ds_config=config,
-        mode=mode, global_test_point=cutoff,
+        mode=mode, global_test_point=cutoff, normalize=normalize,
     )
 
 
