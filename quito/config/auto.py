@@ -79,8 +79,6 @@ class AutoConfig:
         model_config = cls._get_model_config(config)
         training_config = cls._get_training_config(config=config, rank=rank, local_rank=local_rank,
                                                    world_size=world_size)
-        # set checkpoint path to model's actual checkpoint path
-        training_config.checkpoint_path = model_config.checkpoint_path
 
         return data_config, model_config, training_config
 
@@ -237,6 +235,7 @@ class AutoConfig:
             if k not in ['data', 'model']:
                 training_config_dict.update(v)
 
+        training_config_dict['resume_from_checkpoint'] = config.training.get('resume_from_checkpoint', None)
         trainer_name = training_config_dict['trainer_name']
         # get training config class
         trainer_config_name = f'{trainer_name}TrainerConfig'
