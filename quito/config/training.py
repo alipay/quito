@@ -124,7 +124,7 @@ class TrainerConfig(BaseConfig):
 
     # Loss
     loss: str = 'mse'
-    loss_kwargs: dict = field(default_factory={})
+    loss_kwargs: dict = field(default_factory=dict)
     
     # Learning rate and optimization
     learning_rate: float = 1e-4
@@ -158,6 +158,7 @@ class TrainerConfig(BaseConfig):
     save_steps: Optional[int] = 10000
     save_epochs: Optional[int] = 1
     checkpoint_path: str = None
+    resume_from_checkpoint: Optional[str] = None
     
     # Logging
     output_dir: str = 'outputs'

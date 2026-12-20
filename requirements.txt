@@ -17,6 +17,7 @@ ray>=2.51.1
 
 # Time series specific
 statsmodels>=0.14.6
+sktime
 tslearn>=0.7.0
 dtaidistance>=2.3.13
 pyts>=0.13.0

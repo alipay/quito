@@ -54,7 +54,7 @@ def main():
                         help='output data directory for cluster data')
     args = parser.parse_args()
 
-    merge_train_valid_test(item_csv, args.data_dir, args.output_dir)
+    merge_train_valid_test(args.data_dir, args.output_dir)
 
 if __name__ == "__main__":
     main()

@@ -425,13 +425,13 @@ def pad_sequences(sequences: List[np.ndarray], max_length: Optional[int] = None,
 
 def split_train_val_test(data: np.ndarray, train_ratio: float = 0.7, 
                         val_ratio: float = 0.15, test_ratio: float = 0.15,
-                        random_state: Optional[int] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+                        random_state: Optional[int] = None,
+                        shuffle: bool = False) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Split data into train, validation, and test sets with random shuffling.
+    Split data into chronological, contiguous train, validation, and test sets.
     
-    Randomly shuffles and splits data into three subsets according to specified
-    ratios. Useful for time series data where temporal ordering is not critical
-    or for cross-validation setups.
+    Preserves temporal order by default. Set shuffle=True for a random split
+    of independent samples according to the specified ratios.
     
     Args:
         data (np.ndarray): Input data array to split.
@@ -441,7 +441,8 @@ def split_train_val_test(data: np.ndarray, train_ratio: float = 0.7,
             Defaults to 0.15.
         test_ratio (float, optional): Proportion of data for testing.
             Defaults to 0.15.
-        random_state (Optional[int], optional): Random seed for reproducibility.
+        shuffle (bool, optional): Permute samples before splitting. Defaults to False.
+        random_state (Optional[int], optional): Random seed when shuffle=True.
             If None, uses current random state. Defaults to None.
     
     Returns:
@@ -455,16 +456,16 @@ def split_train_val_test(data: np.ndarray, train_ratio: float = 0.7,
         
     Example:
         >>> data = np.arange(100)
-        >>> train, val, test = split_train_val_test(data, 0.7, 0.15, 0.15, random_state=42)
+        >>> train, val, test = split_train_val_test(data, 0.7, 0.15, 0.15, random_state=42, shuffle=True)
     """
     if abs(train_ratio + val_ratio + test_ratio - 1.0) > 1e-6:
         raise ValueError("Ratios must sum to 1.0")
     
-    if random_state is not None:
+    if shuffle and random_state is not None:
         np.random.seed(random_state)
     
     n_samples = len(data)
-    indices = np.random.permutation(n_samples)
+    indices = np.random.permutation(n_samples) if shuffle else np.arange(n_samples)
     
     train_size = int(train_ratio * n_samples)
     val_size = int(val_ratio * n_samples)

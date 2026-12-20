@@ -89,8 +89,10 @@ Documentation = "https://github.com/alipay/quito-10b/tree/main/docs"
 quito-cli = "quito.cli:main"
 
 [tool.setuptools]
-packages = ["quito", "quito.config", "quito.models", "quito.trainers", "quito.utils", "quito.scripts"]
 include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["quito*"]
 
 [tool.setuptools.package-data]
 quito = ["py.typed"]
@@ -136,9 +138,6 @@ python_classes = "Test*"
 python_functions = "test_*"
 addopts = [
     "--verbose",
-    "--cov=quito",
-    "--cov-report=html",
-    "--cov-report=term-missing",
 ]
 
 [tool.coverage.run]

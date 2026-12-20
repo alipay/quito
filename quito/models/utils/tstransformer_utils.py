@@ -44,11 +44,8 @@ def masked_std(x, mask, dim=None, keepdim=False, unbiased=True):
     x_centered_squared = x_centered ** 2
 
     # Variance = mean of squared deviations over valid entries
-    variance = x_centered_squared.sum(dim=dim, keepdim=keepdim) / (count_valid - unbiased * 1)
-    
-    # For unbiased std, we divide by (n - 1), but clamp at 1 to avoid division by zero
-    if unbiased:
-        variance = variance * (count_valid / (count_valid - 1).clamp(min=1))
+    denominator = (count_valid - 1).clamp(min=1) if unbiased else count_valid
+    variance = x_centered_squared.sum(dim=dim, keepdim=keepdim) / denominator
 
     return torch.sqrt(variance)
 
