@@ -158,6 +158,7 @@ class TrainerConfig(BaseConfig):
     save_steps: Optional[int] = 10000
     save_epochs: Optional[int] = 1
     checkpoint_path: str = None
+    resume_from_checkpoint: Optional[str] = None
     
     # Logging
     output_dir: str = 'outputs'

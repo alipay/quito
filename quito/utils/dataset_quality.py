@@ -714,7 +714,7 @@ def evaluate_dataset(
         compute_hurst (bool, optional): Whether to compute Hurst exponent.
             Defaults to True.
         forecast_window (Optional[int]): Window size for forecastability averaging.
-        fill_for_metrics (str, optional): Fill strategy for CV computation.
+        fill_for_metrics (str, optional): Fill strategy affecting CV computation only; T/S/F are unchanged.
             Defaults to 'none'.
         verbose (bool, optional): Whether to print progress. Defaults to True.
     
@@ -726,6 +726,7 @@ def evaluate_dataset(
             - QualityScore: Composite quality score for ranking
     """
     lengths, fcasts, cvs, missings, adfs, hursts, trends = [], [], [], [], [], [], []
+    seasons = []
     num_failed = 0
 
     for i, s in enumerate(series_list):
@@ -743,6 +744,7 @@ def evaluate_dataset(
             missings.append(r.missing_ratio)
             hursts.append(r.hurst)
             trends.append(r.trend_strength)
+            seasons.append(r.season_strength)
             if compute_adf:
                 adfs.append(r.adf_stat)
         except Exception as e:
@@ -756,6 +758,7 @@ def evaluate_dataset(
     M = np.asarray(missings, float)
     H = np.asarray(hursts, float)
     T = np.asarray(trends, float)
+    S = np.asarray(seasons, float)
     A = np.asarray(adfs, float) if compute_adf else np.array([])
 
     total_points = float(np.nansum(L)) if L.size else 0.0
@@ -776,6 +779,7 @@ def evaluate_dataset(
         "missing_ratio": wavg(M, L),
         "hurst": wavg(H, L),
         "trend_strength": wavg(T, L),
+        "season_strength": wavg(S, L),
     }
     if compute_adf and A.size:
         weighted["adf_stat"] = wavg(A, L[:len(A)])
@@ -786,6 +790,7 @@ def evaluate_dataset(
         "missing_ratio": float(np.nanmean(M)) if M.size else float('nan'),
         "hurst": float(np.nanmean(H)) if H.size else float('nan'),
         "trend_strength": float(np.nanmean(T)) if T.size else float('nan'),
+        "season_strength": float(np.nanmean(S)) if S.size else float('nan'),
     }
     if compute_adf and A.size:
         unweighted["adf_stat"] = float(np.nanmean(A))
@@ -1089,7 +1094,7 @@ def evaluate_dataset_from_file(
         fs (float, optional): Sampling frequency. Defaults to 1.0.
         compute_adf (bool, optional): Whether to compute ADF test. Defaults to False.
         forecast_window (Optional[int]): Window size for forecastability averaging.
-        fill_for_metrics (str, optional): Fill strategy for CV computation.
+        fill_for_metrics (str, optional): Fill strategy affecting CV computation only; T/S/F are unchanged.
             Defaults to 'none'.
         verbose (bool, optional): Whether to print report. Defaults to True.
     

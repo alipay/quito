@@ -12,6 +12,11 @@ from quito.utils.common import make_output_dir
 from quito.config.training import TaskType
 
 
+def select_device(use_gpu, local_rank):
+    """Select CUDA only when requested, available, and a device rank is set."""
+    return f'cuda:{local_rank}' if use_gpu and torch.cuda.is_available() and local_rank >= 0 else 'cpu'
+
+
 class DistributedGroupManager:
     """
     Context manager for distributed training with automatic fallback to single-process mode.
@@ -35,8 +40,9 @@ class DistributedGroupManager:
         ...     model = DistributedDataParallel(model)
     """
 
-    def __init__(self, backend, rank, local_rank, world_size):
-        self.backend = backend
+    def __init__(self, backend, rank, local_rank, world_size, use_gpu=True):
+        self.device = select_device(use_gpu, local_rank)
+        self.backend = backend if self.device != 'cpu' else 'gloo'
         self.rank = rank
         self.local_rank = local_rank
         self.world_size = world_size
@@ -45,13 +51,11 @@ class DistributedGroupManager:
     def __enter__(self):
         # Only initialize distributed if:
         # 1. Multiple processes (world_size > 1)
-        # 2. GPU is available
-        # 3. Distributed environment variables are set
+        # 2. Distributed environment variables are set
         if (self.world_size > 1 and
-                torch.cuda.is_available() and
                 os.environ.get("MASTER_ADDR") is not None):
             self.use_distributed = True
-            if torch.cuda.is_available():
+            if self.device != 'cpu':
                 torch.cuda.set_device(self.local_rank)
             dist.init_process_group(
                 backend=self.backend,

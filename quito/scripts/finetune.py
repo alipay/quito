@@ -25,7 +25,7 @@ from quito.config.training import TaskType, ModeType
 from quito.models.auto import AutoModel
 from quito.trainers.auto import AutoTrainer
 from quito.trainers.ddp import LossWrapper
-from quito.utils.distributed import setup, DistributedGroupManager
+from quito.utils.distributed import setup, DistributedGroupManager, select_device
 from quito.utils.common import set_seed
 from quito.datasets import load_datasets
 from quito.protocol import check_benchmark_protocol
@@ -73,13 +73,17 @@ Examples:
     return parser.parse_args()
 
 
-def main(config=None):
+def main(config=None, seed=None):
     """Main training function."""
     if config is None:
         args = parse_args()
         config_source = args.config_path
+        use_gpu = args.use_gpu
+        if seed is None:
+            seed = args.seed
     else:
         config_source = config
+        use_gpu = True
 
     rank, world_size, local_rank, config, output_dir = setup(config_path_or_obj=config_source, mode=TaskType.FINE_TUNE)
 
@@ -89,8 +93,8 @@ def main(config=None):
     check_benchmark_protocol(data_config)
 
     # overriding seed in config with args if it exists
-    if args.seed is not None:
-        training_config.seed = args.seed
+    if seed is not None:
+        training_config.seed = seed
 
     # save config
     if rank == 0:
@@ -98,8 +102,9 @@ def main(config=None):
         model_config.save(os.path.join(output_dir, 'model_config.yaml'))
         training_config.save(os.path.join(output_dir, 'training_config.yaml'))
 
+    device = select_device(use_gpu, local_rank)
     with DistributedGroupManager(backend=training_config.ddp_backend, rank=rank, local_rank=local_rank,
-                                 world_size=world_size) as group_manager:
+                                 world_size=world_size, use_gpu=use_gpu) as group_manager:
         # Set up distributed training if available
         # Set seed, each process get a different seed
         set_seed(training_config.seed + local_rank)
@@ -123,14 +128,10 @@ def main(config=None):
         logging.info(f"Model created: {model.__class__.__name__}")
         logging.info(f"Model parameters: {sum(p.numel() for p in model.parameters()):,}")
 
-        if torch.cuda.is_available():
-            model = model.to(local_rank)
-            if world_size > 1:
-                model = DDP(LossWrapper(model), device_ids=[local_rank],
-                            find_unused_parameters=training_config.ddp_find_unused_parameters)
-        else:
-            # CPU mode, no DDP wrapping needed for single process, or use specialized CPU DDP if needed
-            logging.info("Running on CPU, skipping DDP wrapping.")
+        model = model.to(device)
+        if group_manager.use_distributed:
+            model = DDP(LossWrapper(model), device_ids=[local_rank] if device != 'cpu' else None,
+                        find_unused_parameters=training_config.ddp_find_unused_parameters)
 
         # Create trainer
         trainer = AutoTrainer.from_config(
@@ -141,7 +142,7 @@ def main(config=None):
             local_rank=local_rank,
             global_rank=rank,
             world_size=world_size,
-            use_gpu=args.use_gpu,
+            use_gpu=use_gpu,
         )
         logging.info(f"Trainer {trainer.__class__.__name__} created ...")
 

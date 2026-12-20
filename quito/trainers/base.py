@@ -20,7 +20,7 @@ from torch.utils.tensorboard import SummaryWriter
 from quito.config.training import TrainerConfig, StrategyType, OptimizerType, SchedulerType
 from quito.models.base import BaseModel
 from quito.trainers.ddp import LossWrapper, DistributedEvalSampler
-from quito.utils.distributed import rank_zero_only
+from quito.utils.distributed import rank_zero_only, select_device
 
 
 class BaseTrainer(ABC):
@@ -63,12 +63,10 @@ class BaseTrainer(ABC):
         self.use_gpu = use_gpu
         self.config = config or TrainerConfig()
         
-        # Device management: handle CPU (-1) and GPU (>=0) cases
-        if self.use_gpu and self.local_rank >= 0 and self.world_size >=0 and self.global_rank >= 0:
-            self.device = f'cuda:{local_rank}'
-        else:
-            self.device = 'cpu'
-            
+        self.device = select_device(self.use_gpu, self.local_rank)
+        # Keep the trainer checkpoint path available to existing readers.
+        self.checkpoint_path = self.config.resume_from_checkpoint
+
         # Initialize components
         self._setup_model()
         self.optimizer = self.get_optimizer()
@@ -354,13 +352,13 @@ class BaseTrainer(ABC):
             
     def load_checkpoint(self):
         """
-        Load checkpoint from file if checkpoint_path is configured.
+        Restore training state only if resume_from_checkpoint is configured.
         
         Loads model state, optimizer state, scheduler state, and training progress
         from checkpoint file. Checkpoint is loaded to CPU first to avoid GPU
         memory spikes, then moved to the appropriate device.
         """
-        checkpoint_path = self.config.checkpoint_path
+        checkpoint_path = self.checkpoint_path
         if checkpoint_path:
             # load checkpoint into cpu first, then move to device to avoid GPU memory spikes
             checkpoint = torch.load(
@@ -386,19 +384,19 @@ class BaseTrainer(ABC):
                 - epoch: Last completed epoch
                 - global_step: Last completed global step
         """
-        if not self.actual_model.loaded:
-            # only load when it is not loaded
-            self.actual_model.load(checkpoint)
+        self.actual_model.load(checkpoint)
 
         self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-        if self.scheduler:
+        if self.scheduler and checkpoint.get('scheduler_state_dict') is not None:
             self.scheduler.load_state_dict(checkpoint['scheduler_state_dict'])
         
-        if self.scaler:
+        if self.scaler and checkpoint.get('scaler_state_dict') is not None:
             self.scaler.load_state_dict(checkpoint['scaler_state_dict'])
             
         self.epoch = checkpoint['epoch'] + 1
         self.global_step = checkpoint['global_step'] + 1
+        self.best_metric = checkpoint.get('best_metric', self.best_metric)
+        self.patience_counter = checkpoint.get('patience_counter', self.patience_counter)
     
     @rank_zero_only
     def save_checkpoint(self, valid_loss, prefix='ckpt'):
@@ -454,6 +452,8 @@ class BaseTrainer(ABC):
             'scaler_state_dict': self.scaler.state_dict() if self.scaler else None,
             'epoch': self.epoch,
             'global_step': self.global_step,
+            'best_metric': self.best_metric,
+            'patience_counter': self.patience_counter,
         }
         if valid_loss:
             ckpt_name = f'{prefix}_epoch={self.epoch}_step={self.global_step}_{self.config.es_metric.name}={valid_loss:.3f}.ckpt'
@@ -561,6 +561,11 @@ class BaseTrainer(ABC):
             total_loss += loss_val
             num_batches += 1
             
+            accumulation_steps = self.config.gradient_accumulation_steps
+            group_start = (batch_idx // accumulation_steps) * accumulation_steps
+            group_size = min(accumulation_steps, len(self.train_dataloader) - group_start)
+            loss = loss / group_size
+
             # Backward pass with gradient scaling for mixed precision
             if self.use_amp:
                 self.scaler.scale(loss).backward()
@@ -568,16 +573,12 @@ class BaseTrainer(ABC):
                 loss.backward()
             
             # Gradient accumulation
-            if (batch_idx + 1) % self.config.gradient_accumulation_steps == 0:
+            if (batch_idx + 1) % accumulation_steps == 0 or batch_idx + 1 == len(self.train_dataloader):
                 self._optimizer_step()
                 
             # check if save, log at each step end
             self.on_batch_end(loss_val)
         
-        # Handle remaining accumulated gradients
-        if (batch_idx + 1) % self.config.gradient_accumulation_steps != 0:
-            self._optimizer_step()
-
         loss = total_loss / num_batches if num_batches > 0 else 0.0
 
         return loss
