@@ -48,7 +48,7 @@ data:
     
 # Model Configuration
 model:
-  model_name: 'tsmixer' # the name of the model class
+  model_name: 'TSMixer' # the name of the model class
   # pretrained_model_name_or_path: '/ossfs/workspace/chronos'
   # model_name: "tstransformer"  # tbe 
   # time_pe_type: null

@@ -124,7 +124,7 @@ class TrainerConfig(BaseConfig):
 
     # Loss
     loss: str = 'mse'
-    loss_kwargs: dict = field(default_factory={})
+    loss_kwargs: dict = field(default_factory=dict)
     
     # Learning rate and optimization
     learning_rate: float = 1e-4

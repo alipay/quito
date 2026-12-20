@@ -155,7 +155,7 @@ python quito/scripts/evaluate.py \
 # Hyperparameter tuning
 python quito/scripts/tune.py \
     --config_path configs/tune/patchtst/config.yaml \
-    --tuning_config_path configs/tune/patchtst/tune_config.yaml \
+    --tuning_config_path configs/tune/patchtst/tuning_config.yaml \
     --num_processes 4 \
     --num_samples 100 \
     --use_gpu 1
@@ -191,7 +191,7 @@ training:
 ```
 
 Configuration files are organized in `configs/`:
-- `configs/pretrain/` - Pre-training configurations
+- `configs/pretrain/` - Pre-training configurations (not included in this release; write your own from a `configs/finetune/` file)
 - `configs/finetune/` - Fine-tuning configurations
 - `configs/evaluate/` - Evaluation configurations
 - `configs/tune/` - Hyperparameter tuning configurations
@@ -221,7 +221,7 @@ Note: Zero-shot models are for inference only and cannot be fine-tuned.
 
 ### 1. Pre-training
 
-Train a model from scratch on your pre-training dataset:
+Train a model from scratch on your pre-training dataset. Pre-training configs are not included in this release; create `configs/pretrain/<model>/config.yaml` from a `configs/finetune/` file and point it at your data:
 
 ```bash
 quito-cli pretrain --config_path configs/pretrain/patchtst/config.yaml
@@ -245,8 +245,8 @@ Optimize hyperparameters using TRAIN/VALID split:
 
 ```bash
 quito-cli tune --config_path configs/tune/patchtst/config.yaml \
-              --tuning_config_path configs/tune/patchtst/tune_config.yaml \
-              --num_workers 4 \
+              --tuning_config_path configs/tune/patchtst/tuning_config.yaml \
+              --num_processes 4 \
               --num_samples 100
 ```
 
@@ -257,7 +257,7 @@ The tuning process uses Ray Tune for efficient hyperparameter search.
 Evaluate model performance on test data:
 
 ```bash
-quito-cli evaluate --config_path configs/evaluate/patchtst/config.yaml --num_gpus 2
+quito-cli evaluate --config_path configs/evaluate/patchtst/config.yaml --num_processes 2 --use_gpu 1
 ```
 
 Evaluation computes forecasting metrics (MSE, MAE, etc.) on the TEST set.
@@ -443,7 +443,7 @@ quito-cli finetune --config_path configs/finetune/patchtst/config.yaml
 ```bash
 # Tune hyperparameters
 quito-cli tune --config_path configs/tune/patchtst/config.yaml \
-              --tuning_config_path configs/tune/patchtst/tune_config.yaml \
+              --tuning_config_path configs/tune/patchtst/tuning_config.yaml \
               --num_processes 4 \
               --num_samples 100
 ```

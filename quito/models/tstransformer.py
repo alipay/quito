@@ -914,5 +914,8 @@ class TSTransformer(TimeSeriesModel):
         self.eval()
         with torch.no_grad():
             y_pred, mean, std = self.forward(x=x, y=y, x_mark=x_mark, y_mark=y_mark, **kwargs)
+            if y_pred.ndim == std.ndim + 1:
+                mean = mean.unsqueeze(-1)
+                std = std.unsqueeze(-1)
             return y_pred * std + mean
         

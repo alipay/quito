@@ -7,6 +7,7 @@ or model name, following the Hugging Face Transformers pattern.
 
 import os
 import json
+from enum import Enum
 from typing import Any, Dict, List, Optional, Union, Type
 from pathlib import Path
 import torch
@@ -83,4 +84,5 @@ class AutoModel:
         Returns:
             List of model type names
         """
-        return [model_type.value for model_type in MODEL_MAPPING]
+        return [str(model_type.value) if isinstance(model_type, Enum) else str(model_type)
+                for model_type in MODEL_MAPPING]
