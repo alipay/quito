@@ -17,6 +17,19 @@ from quito.config.model import ModelConfig
 from quito.metrics import cal_score
 
 
+def masked_loss(loss_fn, y_pred, y_true, mask=None):
+    """Compute L1 or MSE over observed targets only."""
+    if mask is None:
+        return loss_fn(y_pred, y_true)
+    if not isinstance(loss_fn, (nn.L1Loss, nn.MSELoss)):
+        raise ValueError("Masked loss supports only L1Loss and MSELoss")
+    observed = mask > 0
+    # Select before arithmetic as well, to keep masked NaNs out of gradients.
+    diff = torch.where(observed, y_pred, 0) - torch.where(observed, y_true, 0)
+    err = diff.abs() if isinstance(loss_fn, nn.L1Loss) else diff.square()
+    return torch.where(observed, err, 0).sum() / mask.sum().clamp_min(1)
+
+
 class BaseModel(nn.Module, ABC):
     """
     Abstract base class for all time series forecasting models in QuitoBench.
@@ -342,8 +355,12 @@ class BaseModel(nn.Module, ABC):
             y_pred_point = y_pred
             y_pred_quantile = None
 
+        y_mask = kwargs.get("y_mask")
+        if y_mask is not None:
+            y_mask = y_mask[:, -self.forecast_horizon:, :]
+        self.last_n_obs = int((y_mask > 0).sum().item()) if y_mask is not None else y[:, -self.forecast_horizon:, :].numel()
         for metric in self.metrics:
-            score = cal_score(metric_name=metric, y_pred=y_pred_point, y_true=y[:, -self.forecast_horizon:, :], x_train=x, y_pred_quantile=y_pred_quantile)
+            score = cal_score(metric_name=metric, y_pred=y_pred_point, y_true=y[:, -self.forecast_horizon:, :], x_train=x, y_pred_quantile=y_pred_quantile, y_mask=y_mask, x_mask=kwargs.get("x_mask"))
             score_dict[metric] = score
 
         return score_dict, y_pred_point
@@ -447,7 +464,10 @@ class TimeSeriesModel(BaseModel):
         x, y_in, x_mark, y_mark = self._construct_model_input(x, y, x_mark, y_mark)
         y_pred = self.forward(x=x, y=y_in, x_mark=x_mark, y_mark=y_mark, **kwargs)
 
-        return self.loss_fn(y_pred, y[:, -self.forecast_horizon:, :])
+        y_mask = kwargs.get("y_mask")
+        if y_mask is not None:
+            y_mask = y_mask[:, -self.forecast_horizon:, :]
+        return masked_loss(self.loss_fn, y_pred, y[:, -self.forecast_horizon:, :], y_mask)
 
 
     def predict(self, x: torch.Tensor, y: torch.Tensor = None, x_mark: torch.Tensor = None, y_mark: torch.Tensor = None, **kwargs) -> torch.Tensor:

@@ -53,3 +53,31 @@ def test_default_cutoff_and_panel_basename():
     config.data.common.seq_len = 512
     with pytest.raises(ValueError, match='seq_len'):
         check_benchmark_protocol(AutoConfig._get_data_config(config))
+
+
+@pytest.mark.parametrize('file_name', ['panel_v2_hour.parquet', 'panel_v2_min.parquet'])
+def test_v2_protocol(file_name):
+    from types import SimpleNamespace
+    data = SimpleNamespace(
+        allow_nonstandard_protocol=False,
+        ds_config_dict={'panel': SimpleNamespace(file_name=file_name)},
+        global_test_point='2023-08-20 00:00:00',
+        global_valid_point='2023-07-28 00:00:00',
+        seq_len=96, forecast_horizon=48, features='M',
+    )
+    check_benchmark_protocol(data)
+    for field in ['global_test_point', 'global_valid_point']:
+        original = getattr(data, field)
+        setattr(data, field, '2023-01-01 00:00:00')
+        with pytest.raises(ValueError, match=field):
+            check_benchmark_protocol(data)
+        setattr(data, field, original)
+    data.ds_config_dict['v1'] = SimpleNamespace(file_name='open_hour_data.parquet')
+    with pytest.raises(ValueError, match='mix'):
+        check_benchmark_protocol(data)
+    del data.ds_config_dict['panel']
+    data.global_test_point = '2023-07-28 00:00:00'
+    with pytest.raises(ValueError, match='global_valid_point'):
+        check_benchmark_protocol(data)
+    data.allow_nonstandard_protocol = True
+    check_benchmark_protocol(data)
