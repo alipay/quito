@@ -6,7 +6,27 @@ from quito.config.evaluation import MetricType
 from quito.utils.metrics import compute_naive_mae, detect_seasonality_fft
 
 
-def cal_score(metric_name: MetricType, y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
+def _masked_mean(err, mask):
+    """Average errors by selecting observed points."""
+    return torch.where(mask > 0, err, 0).sum() / mask.sum().clamp_min(1)
+
+
+def _masked_mase(y_pred, y_true, x_train, mask, x_mask, sp=1, leak=False):
+    """Scale observed target errors by observed input or leaky target lag pairs."""
+    actual, forecast, train = map(np.asarray, (y_true, y_pred, x_train))
+    observed = np.ones_like(actual, dtype=bool) if mask is None else np.asarray(mask) > 0
+    train_observed = np.ones_like(train, dtype=bool) if x_mask is None else np.asarray(x_mask) > 0
+    if leak:
+        train, train_observed, sp = actual, observed, 1
+    pairs = train_observed[:, sp:, ...] & train_observed[:, :-sp, ...]
+    if not pairs.any() or not observed.any():
+        return float("nan")
+    scale = np.mean(np.abs(train[:, sp:, ...][pairs] - train[:, :-sp, ...][pairs]))
+    numerator = np.mean(np.abs(actual[observed] - forecast[observed]))
+    return float(numerator / np.maximum(scale, 1e-6))
+
+
+def cal_score(metric_name: MetricType, y_pred: torch.Tensor, y_true: torch.Tensor, y_mask=None, x_mask=None, **kwargs):
     """
     Calculate evaluation metric score for predictions.
     
@@ -44,7 +64,9 @@ def cal_score(metric_name: MetricType, y_pred: torch.Tensor, y_true: torch.Tenso
         if isinstance(v, torch.Tensor):
             kwargs[k] = v.cpu()
 
-    score = metric_fn(y_pred=y_pred, y_true=y_true, **kwargs)
+    score = metric_fn(y_pred=y_pred, y_true=y_true,
+                      mask=y_mask.cpu() if y_mask is not None else None,
+                      x_mask=x_mask.cpu() if x_mask is not None else None, **kwargs)
     if isinstance(score, torch.Tensor) or isinstance(score, np.ndarray):
         score = score.item()
     
@@ -66,7 +88,7 @@ def get_metric_fn(name: MetricType):
     """
     return METRIC_MAPPING.get(name)
 
-def MSE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
+def MSE(y_pred: torch.Tensor, y_true: torch.Tensor, mask=None, x_mask=None, **kwargs):
     """
     Calculate Mean Squared Error (MSE).
     
@@ -85,10 +107,12 @@ def MSE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
         >>> mse = MSE(predictions, targets)
         >>> # Returns: 0.25 (for example)
     """
+    if mask is not None:
+        return _masked_mean((y_pred - y_true).square(), mask).item()
     loss = nn.functional.mse_loss(y_pred, y_true)
     return loss.item()
 
-def MAE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
+def MAE(y_pred: torch.Tensor, y_true: torch.Tensor, mask=None, x_mask=None, **kwargs):
     """
     Calculate Mean Absolute Error (MAE).
     
@@ -107,10 +131,12 @@ def MAE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
         >>> mae = MAE(predictions, targets)
         >>> # Returns: 0.5 (for example)
     """
+    if mask is not None:
+        return _masked_mean((y_pred - y_true).abs(), mask).item()
     loss = nn.functional.l1_loss(y_pred, y_true)
     return loss.item()
 
-def MASE(y_pred: torch.Tensor, y_true: torch.Tensor, x_train: torch.Tensor, **kwargs):
+def MASE(y_pred: torch.Tensor, y_true: torch.Tensor, x_train: torch.Tensor, mask=None, x_mask=None, **kwargs):
     """
     Calculate Mean Absolute Scaled Error (MASE).
     
@@ -132,12 +158,14 @@ def MASE(y_pred: torch.Tensor, y_true: torch.Tensor, x_train: torch.Tensor, **kw
     Reference:
         Hyndman & Koehler (2006). "Another look at measures of forecast accuracy."
     """
+    if mask is not None or x_mask is not None:
+        return _masked_mase(y_pred, y_true, x_train, mask, x_mask, sp=kwargs.get("sp", 1))
     y_pred = y_pred.numpy()
     y_true = y_true.numpy()
     x_train = x_train.numpy()
     return _mean_absolute_scaled_error(y_true, y_pred, x_train, **kwargs)
 
-def MASE_LEAK(y_pred: torch.Tensor, y_true: torch.Tensor, x_train: torch.Tensor, **kwargs):
+def MASE_LEAK(y_pred: torch.Tensor, y_true: torch.Tensor, x_train: torch.Tensor, mask=None, x_mask=None, **kwargs):
     """
     Calculate Mean Absolute Scaled Error with Leaky Baseline (MASE-LEAK).
     
@@ -158,6 +186,8 @@ def MASE_LEAK(y_pred: torch.Tensor, y_true: torch.Tensor, x_train: torch.Tensor,
         This metric is useful for understanding model performance relative to
         an optimistic baseline, but should be interpreted with caution.
     """
+    if mask is not None or x_mask is not None:
+        return _masked_mase(y_pred, y_true, x_train, mask, x_mask, leak=True)
     y_pred = y_pred.numpy()
     y_true = y_true.numpy()
     x_train = x_train.numpy()
@@ -208,7 +238,7 @@ def _mean_absolute_scaled_error(
 
     return loss.item()
 
-def MAPE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
+def MAPE(y_pred: torch.Tensor, y_true: torch.Tensor, mask=None, x_mask=None, **kwargs):
     """
     Calculate Mean Absolute Percentage Error (MAPE).
     
@@ -231,6 +261,9 @@ def MAPE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
         >>> mape = MAPE(predictions, targets)
         >>> # Returns: 5.2 (for 5.2% error)
     """
+    if mask is not None:
+        observed = mask > 0
+        y_pred, y_true = y_pred[observed], y_true[observed]
     actual = y_true.numpy()
     forecast = y_pred.numpy()
     
@@ -242,7 +275,7 @@ def MAPE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
     mape_value = np.mean(np.abs((actual[mask] - forecast[mask]) / actual[mask])) * 100
     return mape_value.item()
 
-def SMAPE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
+def SMAPE(y_pred: torch.Tensor, y_true: torch.Tensor, mask=None, x_mask=None, **kwargs):
     """
     Calculate Symmetric Mean Absolute Percentage Error (SMAPE).
     
@@ -266,6 +299,9 @@ def SMAPE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
         >>> smape = SMAPE(predictions, targets)
         >>> # Returns: 3.5 (for 3.5% symmetric error)
     """
+    if mask is not None:
+        observed = mask > 0
+        y_pred, y_true = y_pred[observed], y_true[observed]
     actual = y_true.numpy()
     forecast = y_pred.numpy()
     
@@ -282,7 +318,7 @@ def SMAPE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
     
     return smape_value.item()
 
-def RMSE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
+def RMSE(y_pred: torch.Tensor, y_true: torch.Tensor, mask=None, x_mask=None, **kwargs):
     """
     Calculate Root Mean Square Error (RMSE).
     
@@ -304,6 +340,9 @@ def RMSE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
         >>> rmse = RMSE(predictions, targets)
         >>> # Returns: 0.5 (for example, in same units as target)
     """
+    if mask is not None:
+        observed = mask > 0
+        y_pred, y_true = y_pred[observed], y_true[observed]
     actual = y_true.numpy()
     forecast = y_pred.numpy()
     
@@ -311,7 +350,7 @@ def RMSE(y_pred: torch.Tensor, y_true: torch.Tensor, **kwargs):
     return rmse_value
 
 
-def SMASE(y_pred, y_true, x_train, eps=1e-6, min_period=2, peak_threshold=0.1, **kwargs):
+def SMASE(y_pred, y_true, x_train, eps=1e-6, min_period=2, peak_threshold=0.1, mask=None, x_mask=None, **kwargs):
     """
     Smart Mean Absolute Scaled Error (SMASE) with automatic seasonality detection.
     
@@ -355,7 +394,10 @@ def SMASE(y_pred, y_true, x_train, eps=1e-6, min_period=2, peak_threshold=0.1, *
     for n in range(N):
         for c in range(C):
             # 1. Compute model MAE for this (n,c)
-            mae_model = np.mean(np.abs(y_true[n, :, c] - y_pred[n, :, c]))
+            observed = np.ones(L, dtype=bool) if mask is None else np.asarray(mask)[n, :, c] > 0
+            if not observed.any():
+                continue
+            mae_model = np.mean(np.abs(y_true[n, observed, c] - y_pred[n, observed, c]))
             
             # 2. Detect seasonality from training data
             train_series = x_train[n, :, c]
@@ -367,7 +409,14 @@ def SMASE(y_pred, y_true, x_train, eps=1e-6, min_period=2, peak_threshold=0.1, *
             )
             
             # 3. Compute naive MAE on training
-            mae_naive = compute_naive_mae(train_series, m=m)
+            if x_mask is None:
+                mae_naive = compute_naive_mae(train_series, m=m)
+            else:
+                train_observed = np.asarray(x_mask)[n, :, c] > 0
+                pairs = train_observed[m:] & train_observed[:-m]
+                if not pairs.any():
+                    continue
+                mae_naive = np.mean(np.abs(train_series[m:][pairs] - train_series[:-m][pairs]))
             
             # 4. Safe MASE
             denom = max(eps, mae_naive)
@@ -376,7 +425,7 @@ def SMASE(y_pred, y_true, x_train, eps=1e-6, min_period=2, peak_threshold=0.1, *
             total_mase += mase_nc
             count += 1
 
-    return (total_mase / count).item()
+    return float(total_mase / count) if count else float("nan")
 
 
 METRIC_MAPPING = {

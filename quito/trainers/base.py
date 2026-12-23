@@ -806,7 +806,13 @@ class BaseTrainer(ABC):
             target = batch.get("y")
             if target is None:
                 target = next(value for value in batch.values() if torch.is_tensor(value))
+            mask = batch.get("y_mask")
             batch_size = target.shape[0]
+            if mask is not None:
+                horizon = predictions.shape[1] if predictions is not None else target.shape[1]
+                batch_size = int((mask[:, -horizon:, ...] > 0).sum().item())
+            if batch_size == 0:
+                continue
             for k, v in loss_dict.items():
                 v = v.item() if torch.is_tensor(v) else v
                 if k not in total_loss_dict:

@@ -1,3 +1,4 @@
+from quito.models.base import masked_loss
 import torch
 import torch.nn as nn
 from einops import rearrange
@@ -854,7 +855,10 @@ class TSTransformer(TimeSeriesModel):
 
         y = y.unsqueeze(-1)
 
-        return self.loss_fn(y_pred, y[:, -self.forecast_horizon:, :])
+        y_mask = kwargs.get("y_mask")
+        if y_mask is not None:
+            y_mask = y_mask[:, -self.forecast_horizon:, :].unsqueeze(-1)
+        return masked_loss(self.loss_fn, y_pred, y[:, -self.forecast_horizon:, :], y_mask)
 
     def _eval_step(self, x: torch.Tensor, y: torch.Tensor, x_mark: torch.Tensor = None, y_mark: torch.Tensor = None, **kwargs) -> Dict[str, torch.Tensor]:
         """
@@ -874,8 +878,12 @@ class TSTransformer(TimeSeriesModel):
         y_pred = y_pred * x_std.unsqueeze(-1) + x_mean.unsqueeze(-1)
         y = y.unsqueeze(-1)
         score_dict = {}
+        y_mask = kwargs.get("y_mask")
+        if y_mask is not None:
+            y_mask = y_mask[:, -self.forecast_horizon:, :].unsqueeze(-1)
+        self.last_n_obs = int((y_mask > 0).sum().item()) if y_mask is not None else y[:, -self.forecast_horizon:, :].numel()
         for metric in self.metrics:
-            score = cal_score(metric, y_pred=y_pred, y_true=y[:, -self.forecast_horizon:, :])
+            score = cal_score(metric, y_pred=y_pred, y_true=y[:, -self.forecast_horizon:, :], x_train=x.unsqueeze(-1), y_mask=y_mask, x_mask=kwargs.get("x_mask").unsqueeze(-1) if kwargs.get("x_mask") is not None else None)
             score_dict[metric] = score
 
         return score_dict, y_pred

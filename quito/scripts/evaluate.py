@@ -131,6 +131,7 @@ class ModelEvaluator:
             # Initialize metrics
             total_loss_dict = {}
             n_samples = 0
+            n_observed = 0
 
             # Evaluate batches
             with torch.no_grad():
@@ -138,23 +139,30 @@ class ModelEvaluator:
                     # Evaluate step
                     loss_dict, predictions = self.model.eval_step(batch)
                     batch_size = len(predictions)
+                    n_samples += batch_size
+                    mask = batch.get("y_mask")
+                    n_obs = int((mask[:, -predictions.shape[1]:, ...] > 0).sum().item()) if mask is not None else batch_size
+                    if n_obs == 0:
+                        continue
+                    n_observed += n_obs
 
                     # Accumulate losses
                     for k, v in loss_dict.items():
                         v = v.item() if torch.is_tensor(v) else v
-                        v_scaled = v * batch_size
+                        v_scaled = v * n_obs
 
                         if k.name not in total_loss_dict:
                             total_loss_dict[k.name] = v_scaled
                         else:
                             total_loss_dict[k.name] += v_scaled
 
-                    n_samples += batch_size
+            if n_observed == 0:
+                raise ValueError("No observed target points")
 
             # Average metrics
             avg_metrics = {}
             for k, v in total_loss_dict.items():
-                avg_metrics[k] = v / n_samples if n_samples > 0 else 0.0
+                avg_metrics[k] = v / n_observed
 
             # Update tracking
             elapsed = time.time() - start_time
@@ -170,6 +178,7 @@ class ModelEvaluator:
                 "user_id": user_id,
                 "metrics": avg_metrics,
                 "n_samples": n_samples,
+                "n_observed": n_observed,
                 "eval_time": elapsed
             }
 
@@ -181,6 +190,7 @@ class ModelEvaluator:
                 "user_id": user_id,
                 "metrics": {},
                 "n_samples": 0,
+                "n_observed": 0,
                 "error": str(e),
                 "eval_time": 0
             }
@@ -236,6 +246,10 @@ def aggregate_checkpoint_results(results_dict, n_ckpts):
                 "eval_time": mean(r['eval_time'] for r in results),
                 "per_ckpt_metrics": [dict(r['metrics']) for r in results],
             })
+    for entry in aggregated:
+        results = results_dict[entry["user_id"]]
+        if all("n_observed" in result for result in results):
+            entry["n_observed"] = mean(result["n_observed"] for result in results)
     if failures:
         raise CheckpointResultsError(failures)
     return aggregated

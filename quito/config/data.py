@@ -216,6 +216,7 @@ class DataConfig(BaseConfig):
     features: str = "MS"  # M: multivariate->multivariate, S: univariate->univariate, MS: multivariate->univariate
     normalize: bool = True
     global_test_point: str = '2023-07-28 00:00:00'
+    global_valid_point: Optional[str] = None
     allow_nonstandard_protocol: bool = False
     
     # Data loading
@@ -284,6 +285,7 @@ def create_data_config(config: DictConfig):
                              features=common_config.features,
                              normalize=common_config.normalize,
                              global_test_point=common_config.global_test_point,
+                             global_valid_point=common_config.get("global_valid_point", None),
                              allow_nonstandard_protocol=common_config.get("allow_nonstandard_protocol", False),
                              batch_size=training_config.batch_size,
                              pin_memory=training_config.pin_memory,

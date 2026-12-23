@@ -2,6 +2,7 @@
 Datasets for time series data in QUITO library.
 """
 import logging
+import warnings
 import torch
 import pandas as pd
 import numpy as np
@@ -67,6 +68,7 @@ def load_datasets(
                 data_dir=data_config.data_dir,
                 normalize=data_config.normalize,
                 global_test_point=data_config.global_test_point,
+                global_valid_point=data_config.global_valid_point,
                 ds_config=ds_config,
                 mode=mode,
                 name=name,
@@ -174,6 +176,7 @@ class TimeSeriesDataset(Dataset):
         name: str = None,
         cleanup: str = True,
         global_test_point: str = None,
+        global_valid_point: Optional[str] = None,
         **kwargs
     ):
         """
@@ -204,6 +207,7 @@ class TimeSeriesDataset(Dataset):
         self.mode = mode
         self.cleanup = cleanup
         self.ids = ds_config.ids
+        self.global_valid_point = global_valid_point
         self.global_test_point = global_test_point
         
         self._df = None
@@ -324,6 +328,8 @@ class TimeSeriesDataset(Dataset):
 
         out_dict = {
             'x': seq_x,
+            'x_mask': torch.from_numpy(self.obs_mask[i, s_begin:s_end, :]).float(),
+            'y_mask': torch.from_numpy(self.obs_mask[i, y_begin:y_end, target_s:target_e]).float(),
             'y': seq_y,
             'x_mark': seq_x_mark,
             'y_mark': seq_y_mark
@@ -402,6 +408,9 @@ class TimeSeriesDataset(Dataset):
             unique_ids = None
             id_mask = None
 
+        if self.global_valid_point is not None and self.global_test_point is None:
+            raise ValueError("global_valid_point requires global_test_point")
+
         reference_times = single_id_df[self.date_col].reset_index(drop=True)
         groups = df_sorted.groupby('item_id', dropna=False) if unique_ids is not None else [(None, df_sorted)]
         for item_id, item_df in groups:
@@ -412,6 +421,8 @@ class TimeSeriesDataset(Dataset):
                 raise ValueError(f"item_id {item_id!r} has a different timestamp sequence")
             if self.global_test_point is not None and (timestamps == self.global_test_point).sum() != 1:
                 raise ValueError(f"item_id {item_id!r} must contain global_test_point {self.global_test_point!r} exactly once")
+            if self.global_valid_point is not None and (timestamps == self.global_valid_point).sum() != 1:
+                raise ValueError(f"item_id {item_id!r} must contain global_valid_point {self.global_valid_point!r} exactly once")
 
         if 'cluster' in numeric_cols:
             n_cols = n_cols - 1
@@ -421,21 +432,36 @@ class TimeSeriesDataset(Dataset):
             # if global splitting point
             train_valid_size = single_id_df[single_id_df[self.date_col] == self.global_test_point].index.item()
             train_size, valid_size, _ = self.ds_config.split(train_valid_size, test=False)
+            if self.global_valid_point is not None:
+                train_size = single_id_df[single_id_df[self.date_col] == self.global_valid_point].index.item()
+                if train_size >= train_valid_size:
+                    raise ValueError("global_valid_point must precede global_test_point")
+                valid_size = train_valid_size - train_size
             test_size = n_rows_per_id - train_valid_size
         else:
             train_size, valid_size, test_size = self.ds_config.split(n_rows_per_id)
 
-        data = df_sorted[numeric_cols].values
+        data = np.array(df_sorted[numeric_cols].to_numpy(dtype=float), copy=True)
         data = data.reshape(n_ids, n_rows_per_id, n_cols) # (N_ids, n_rows, n_cols)
+        obs = ~np.isnan(data)
         if id_mask is not None:
             id_mask = id_mask.reshape(n_ids, n_rows_per_id, 1) # (N_ids, n_rows, 1), this is a mask for the ids
             id_mask = np.repeat(id_mask, n_cols, axis=-1)
 
         ts_series = df_sorted[self.date_col] # (n_rows, 1)
-        mean = np.mean(data[:, :train_size, :], axis=1, keepdims=True)
-        std = np.std(data[:, :train_size, :], axis=1, keepdims=True) + 1e-8
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            mean = np.nanmean(data[:, :train_size, :], axis=1, keepdims=True)
+            std = np.nanstd(data[:, :train_size, :], axis=1, keepdims=True)
+        mean = np.where(np.isnan(mean), 0, mean)
+        std = np.where(np.isnan(std), 1, std) + 1e-8
         if self.normalize:
             data = (data - mean) / std
+        # Fill causally on the full series before slicing context windows.
+        previous = np.zeros_like(mean[:, 0, :]) if self.normalize else mean[:, 0, :].copy()
+        for t in range(n_rows_per_id):
+            previous = np.where(obs[:, t, :], data[:, t, :], previous)
+            data[:, t, :] = previous
         # Time features
         time_features = self._process_time_features(ts_series) # L * n_ids, num_time_features
         time_features = time_features.reshape(n_ids, n_rows_per_id, -1)
@@ -448,18 +474,21 @@ class TimeSeriesDataset(Dataset):
             border_s, border_e = train_size + valid_size - self.seq_len, train_size + valid_size + test_size
 
         data = data[:, border_s:border_e, :]
+        obs = obs[:, border_s:border_e, :]
         time_features = time_features[0, border_s:border_e, :] # just use the first time features, because other ids have same time features
         if id_mask is not None:
             id_mask = id_mask[:, border_s:border_e, :]
 
         # # reshape the data according to features
         if self.features == Features.S:
+            obs = rearrange(obs, 'n l c -> (n c) l 1')
             data = rearrange(data, 'n l c -> (n c) l 1') # (N * C) l 1
             if id_mask is not None:
                 id_mask = rearrange(id_mask, 'n l c -> (n c) l 1')
 
         self.feature_cols = numeric_cols
         self.data = data
+        self.obs_mask = obs
         self.time_features = time_features
         self.mean = mean
         self.std = std
@@ -485,7 +514,10 @@ class TimeSeriesDataset(Dataset):
         assert self.id_mask.shape == self.data.shape
 
         mask = self.id_mask == user_id
-        self.data = self.data[mask].reshape(-1, self.data.shape[1], self.data.shape[-1])
+        shape = (-1, self.data.shape[1], self.data.shape[-1])
+        self.data = self.data[mask].reshape(shape)
+        self.obs_mask = self.obs_mask[mask].reshape(shape)
+        self.id_mask = self.id_mask[mask].reshape(shape)
         
     def get_all_ids(self):
         if self._df is not None and 'item_id' in self._df.columns:
