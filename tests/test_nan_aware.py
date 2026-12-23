@@ -7,11 +7,13 @@ import torch
 from torch import nn
 
 from quito.config.data import DatasetConfig, Features, Freq
+from quito.config.evaluation import MetricType
 from quito.config.training import ModeType
 from quito.datasets import TimeSeriesDataset
 from quito.metrics import MAE, MSE, MAPE, SMAPE, MASE, MASE_LEAK, SMASE
 from quito.models.base import masked_loss
 from quito.scripts.evaluate import ModelEvaluator, CheckpointResultsError, aggregate_checkpoint_results
+from quito.trainers.trainers import NaiveTrainer
 
 
 def frame():
@@ -190,3 +192,32 @@ def test_evaluation_weighting_and_empty():
     assert 'error' in result and result['n_observed'] == 0
     with pytest.raises(CheckpointResultsError):
         aggregate_checkpoint_results({7: [result]}, 1)
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3])
+def test_rmse_pools_squared_errors_across_batches(batch_size: int) -> None:
+    """The observed errors are 1, 2, 2 regardless of where batches end."""
+
+    class Model(nn.Module):
+        def eval_step(self, batch):
+            y = batch["y"]
+            pred = torch.zeros_like(y)
+            mse = MSE(pred, y, mask=batch["y_mask"])
+            return {MetricType.MSE: mse, MetricType.RMSE: np.sqrt(mse)}, pred
+
+    runner = evaluator()
+    runner.model = Model()
+    runner.batch_size = batch_size
+    metrics = runner.evaluate_user(7, ItemDataset())["metrics"]
+    assert metrics["MSE"] == pytest.approx(3)
+    assert metrics["RMSE"] == pytest.approx(np.sqrt(3))
+
+    trainer = NaiveTrainer.__new__(NaiveTrainer)
+    trainer.model = Model()
+    trainer.eval_dataloader = torch.utils.data.DataLoader(ItemDataset(), batch_size=batch_size)
+    trainer.config = SimpleNamespace(sync_score=False, save_eval_results_top_k=0)
+    trainer.current_eval_progress_bar = None
+    trainer.global_rank = -1
+    scores = trainer.evaluate()
+    assert scores[MetricType.MSE] == pytest.approx(3)
+    assert scores[MetricType.RMSE] == pytest.approx(np.sqrt(3))

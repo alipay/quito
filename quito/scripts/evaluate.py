@@ -29,6 +29,7 @@ from statistics import mean
 
 from quito.config import AutoConfig
 from quito.config.training import TaskType, ModeType
+from quito.metrics import _batch_metric_mean, _batch_metric_total
 from quito.models import AutoModel
 from quito.utils.distributed import setup
 from quito.utils.common import set_seed
@@ -149,7 +150,7 @@ class ModelEvaluator:
                     # Accumulate losses
                     for k, v in loss_dict.items():
                         v = v.item() if torch.is_tensor(v) else v
-                        v_scaled = v * n_obs
+                        v_scaled = _batch_metric_total(k.name, v, n_obs)
 
                         if k.name not in total_loss_dict:
                             total_loss_dict[k.name] = v_scaled
@@ -162,7 +163,7 @@ class ModelEvaluator:
             # Average metrics
             avg_metrics = {}
             for k, v in total_loss_dict.items():
-                avg_metrics[k] = v / n_observed
+                avg_metrics[k] = _batch_metric_mean(k, v, n_observed)
 
             # Update tracking
             elapsed = time.time() - start_time
