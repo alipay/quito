@@ -262,8 +262,13 @@ class TiRexModelConfig(ModelConfig):
     TiRex is a pre-trained foundation model for time series forecasting that
     supports zero-shot inference. Configuration is typically loaded from
     pretrained model checkpoints.
+    "cuda" uses the xlstm sLSTM CUDA kernels (needs xlstm + nvcc), ~5x faster.
     """
-    pass
+    backend: str = "torch"
+
+    def validate(self):
+        if self.backend not in ("torch", "cuda"):
+            raise ValueError('backend must be "torch" or "cuda"')
 
 
 @dataclass
