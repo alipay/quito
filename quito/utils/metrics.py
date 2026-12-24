@@ -38,6 +38,10 @@ def detect_seasonality_fft(y, min_period=2, max_period=None, peak_threshold=0.1)
     if max_period < min_period:
         return 1
 
+    # A flat series has no cycle. Centering it can leave roundoff noise.
+    if np.all(y == y[0]):
+        return 1
+
     # Remove mean
     y_centered = y - np.mean(y)
     
@@ -61,7 +65,8 @@ def detect_seasonality_fft(y, min_period=2, max_period=None, peak_threshold=0.1)
 
     # Find peak in valid region
     masked_mags = np.where(valid_mask, magnitudes, 0)
-    if masked_mags.max() < peak_threshold * magnitudes.max():
+    peak = masked_mags.max()
+    if peak == 0 or peak < peak_threshold * magnitudes.max():
         return 1  # No significant peak
 
     peak_idx = np.argmax(masked_mags)
