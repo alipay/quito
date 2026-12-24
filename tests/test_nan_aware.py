@@ -188,5 +188,53 @@ def test_evaluation_weighting_and_empty():
     assert result['n_samples'] == 3 and result['n_observed'] == 3
     result = evaluator().evaluate_user(7, ItemDataset(empty=True))
     assert 'error' in result and result['n_observed'] == 0
+    assert result['n_undefined_batches'] == {}
     with pytest.raises(CheckpointResultsError):
+        aggregate_checkpoint_results({7: [result]}, 1)
+
+
+@pytest.mark.parametrize('mase_values', [
+    [float('nan'), 4.],
+    [float('nan'), float('nan')],
+    [2., 4.],
+    [float('inf'), 4.],
+])
+@pytest.mark.parametrize('masked', [True, False])
+def test_evaluation_per_metric_weights(monkeypatch, caplog, mase_values, masked):
+    obj = evaluator()
+    batches = []
+    for n_obs in [1, 3]:
+        batch = {'y': torch.zeros(n_obs, 1, 1)}
+        if masked:
+            batch['y_mask'] = torch.ones_like(batch['y'])
+        batches.append(batch)
+    monkeypatch.setattr('quito.scripts.evaluate.DataLoader', lambda *args, **kwargs: batches)
+    values = iter(zip([2., 6.], mase_values))
+
+    class MaseKey:
+        name = 'MASE'
+
+    def eval_step(batch):
+        mae, mase = next(values)
+        return {SimpleNamespaceKey: torch.tensor(mae), MaseKey: mase}, batch['y']
+
+    obj.model.eval_step = eval_step
+    result = obj.evaluate_user(7, ItemDataset())
+    assert 'error' not in result
+    assert result['n_observed'] == 4
+    assert result['metrics']['MAE'] == (2. * 1 + 6. * 3) / 4
+    undefined = sum(not np.isfinite(v) for v in mase_values)
+    assert result['n_undefined_batches'] == ({'MASE': undefined} if undefined else {})
+    warnings = [record for record in caplog.records if record.levelname == 'WARNING']
+    assert len(warnings) == bool(undefined)
+    if undefined:
+        assert '7' in warnings[0].message and 'MASE' in warnings[0].message
+        assert str(undefined) in warnings[0].message
+    if undefined == 2:
+        assert np.isnan(result['metrics']['MASE'])
+        with pytest.raises(CheckpointResultsError, match='Non-finite metric: MASE'):
+            aggregate_checkpoint_results({7: [result]}, 1)
+    else:
+        expected = 4. if undefined else (mase_values[0] * 1 + mase_values[1] * 3) / 4
+        assert result['metrics']['MASE'] == expected
         aggregate_checkpoint_results({7: [result]}, 1)
