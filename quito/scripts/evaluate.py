@@ -130,6 +130,8 @@ class ModelEvaluator:
 
             # Initialize metrics
             total_loss_dict = {}
+            total_weight = {}
+            n_undefined = {}
             n_samples = 0
             n_observed = 0
 
@@ -142,6 +144,8 @@ class ModelEvaluator:
                     n_samples += batch_size
                     mask = batch.get("y_mask")
                     n_obs = int((mask[:, -predictions.shape[1]:, ...] > 0).sum().item()) if mask is not None else batch_size
+                    for k in loss_dict:
+                        total_weight.setdefault(k.name, 0)
                     if n_obs == 0:
                         continue
                     n_observed += n_obs
@@ -149,7 +153,11 @@ class ModelEvaluator:
                     # Accumulate losses
                     for k, v in loss_dict.items():
                         v = v.item() if torch.is_tensor(v) else v
+                        if not math.isfinite(v):
+                            n_undefined[k.name] = n_undefined.get(k.name, 0) + 1
+                            continue
                         v_scaled = v * n_obs
+                        total_weight[k.name] += n_obs
 
                         if k.name not in total_loss_dict:
                             total_loss_dict[k.name] = v_scaled
@@ -161,8 +169,11 @@ class ModelEvaluator:
 
             # Average metrics
             avg_metrics = {}
-            for k, v in total_loss_dict.items():
-                avg_metrics[k] = v / n_observed
+            for k, weight in total_weight.items():
+                avg_metrics[k] = total_loss_dict[k] / weight if weight > 0 else float("nan")
+
+            if n_undefined:
+                logging.warning("User %s: undefined metric batches: %s", user_id, n_undefined)
 
             # Update tracking
             elapsed = time.time() - start_time
@@ -179,6 +190,7 @@ class ModelEvaluator:
                 "metrics": avg_metrics,
                 "n_samples": n_samples,
                 "n_observed": n_observed,
+                "n_undefined_batches": n_undefined,
                 "eval_time": elapsed
             }
 
@@ -191,6 +203,7 @@ class ModelEvaluator:
                 "metrics": {},
                 "n_samples": 0,
                 "n_observed": 0,
+                "n_undefined_batches": {},
                 "error": str(e),
                 "eval_time": 0
             }
