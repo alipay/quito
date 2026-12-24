@@ -117,9 +117,10 @@ class TiRex(TimeSeriesModel):
                 if not model_path.endswith('model.ckpt'):
                     model_path = os.path.join(model_path, 'model.ckpt')
 
+            logging.info("Loading TiRex with backend %s", getattr(self.config, "backend", "torch"))
             self.model = TiRexZero.from_pretrained(
                 model_path,
-                backend='torch'
+                backend=getattr(self.config, "backend", "torch")
             )
 
         except ImportError as e:
