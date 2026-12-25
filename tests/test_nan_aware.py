@@ -115,6 +115,19 @@ def test_lag_pairs(metric):
     assert np.isnan(metric(pred, true, x_train=x, mask=ym, x_mask=torch.zeros_like(x)))
 
 
+@pytest.mark.parametrize("fill", [0.0, 1e6, np.nan])
+def test_smase_detects_period_without_masked_values(fill: float) -> None:
+    # Period four with a small trend: each observed lag-four pair differs by 0.2.
+    history = np.tile([1.0, 4.0, 9.0, 2.0], 8) + np.arange(32) * 0.05
+    observed = np.arange(32) % 5 != 1
+    history[~observed] = fill
+    target = np.zeros((1, 2, 1))
+    score = SMASE(
+        target + 1, target, x_train=history[None, :, None], x_mask=observed[None, :, None]
+    )
+    assert score == pytest.approx(5.0)
+
+
 def test_smase_skips_series_without_lag_pairs():
     x = torch.arange(8, dtype=torch.float32).reshape(1, 8, 1).repeat(2, 1, 1)
     xm = torch.ones_like(x)

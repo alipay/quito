@@ -418,8 +418,19 @@ def SMASE(y_pred, y_true, x_train, eps=1e-6, min_period=2, peak_threshold=0.1, m
             
             # 2. Detect seasonality from training data
             train_series = x_train[n, :, c]
+            period_series = train_series
+            if x_mask is not None:
+                train_observed = np.asarray(x_mask)[n, :, c] > 0
+                if not train_observed.any():
+                    continue
+                if not train_observed.all():
+                    # A missing observation contributes zero after mean centering.
+                    # Keep its time slot so the spacing between observations is unchanged.
+                    period_series = np.where(
+                        train_observed, train_series, train_series[train_observed].mean()
+                    )
             m = detect_seasonality_fft(
-                train_series,
+                period_series,
                 min_period=min_period,
                 max_period=len(train_series) // 2,
                 peak_threshold=peak_threshold
@@ -429,7 +440,6 @@ def SMASE(y_pred, y_true, x_train, eps=1e-6, min_period=2, peak_threshold=0.1, m
             if x_mask is None:
                 mae_naive = compute_naive_mae(train_series, m=m)
             else:
-                train_observed = np.asarray(x_mask)[n, :, c] > 0
                 pairs = train_observed[m:] & train_observed[:-m]
                 if not pairs.any():
                     continue
