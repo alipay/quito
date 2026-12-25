@@ -1,9 +1,26 @@
+import math
+
 import torch.nn as nn
 import torch
 import numpy as np
 
 from quito.config.evaluation import MetricType
 from quito.utils.metrics import compute_naive_mae, detect_seasonality_fft
+
+
+def _is_rmse(metric: MetricType | str) -> bool:
+    return metric in (MetricType.RMSE, MetricType.RMSE.name, MetricType.RMSE.value)
+
+
+def _batch_metric_total(metric: MetricType | str, score: float, weight: int) -> float:
+    """Accumulate RMSE in squared-error space across batches and ranks."""
+    return (float(score) ** 2 if _is_rmse(metric) else score) * weight
+
+
+def _batch_metric_mean(metric: MetricType | str, total: float, weight: int) -> float:
+    """Take the square root only after pooling all observed errors."""
+    mean = total / weight
+    return math.sqrt(mean) if _is_rmse(metric) else mean
 
 
 def _masked_mean(err, mask):

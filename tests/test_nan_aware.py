@@ -7,11 +7,13 @@ import torch
 from torch import nn
 
 from quito.config.data import DatasetConfig, Features, Freq
+from quito.config.evaluation import MetricType
 from quito.config.training import ModeType
 from quito.datasets import TimeSeriesDataset
 from quito.metrics import MAE, MSE, MAPE, SMAPE, MASE, MASE_LEAK, SMASE
 from quito.models.base import masked_loss
 from quito.scripts.evaluate import ModelEvaluator, CheckpointResultsError, aggregate_checkpoint_results
+from quito.trainers.trainers import NaiveTrainer
 
 
 def frame():
@@ -238,3 +240,49 @@ def test_evaluation_per_metric_weights(monkeypatch, caplog, mase_values, masked)
         expected = 4. if undefined else (mase_values[0] * 1 + mase_values[1] * 3) / 4
         assert result['metrics']['MASE'] == expected
         aggregate_checkpoint_results({7: [result]}, 1)
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3])
+def test_rmse_pools_squared_errors_across_batches(batch_size: int) -> None:
+    """The observed errors are 1, 2, 2 regardless of where batches end."""
+
+    class Model(nn.Module):
+        def eval_step(self, batch):
+            y = batch["y"]
+            pred = torch.zeros_like(y)
+            mse = MSE(pred, y, mask=batch["y_mask"])
+            return {MetricType.MSE: mse, MetricType.RMSE: np.sqrt(mse)}, pred
+
+    runner = evaluator()
+    runner.model = Model()
+    runner.batch_size = batch_size
+    metrics = runner.evaluate_user(7, ItemDataset())["metrics"]
+    assert metrics["MSE"] == pytest.approx(3)
+    assert metrics["RMSE"] == pytest.approx(np.sqrt(3))
+
+    trainer = NaiveTrainer.__new__(NaiveTrainer)
+    trainer.model = Model()
+    trainer.eval_dataloader = torch.utils.data.DataLoader(ItemDataset(), batch_size=batch_size)
+    trainer.config = SimpleNamespace(sync_score=False, save_eval_results_top_k=0)
+    trainer.current_eval_progress_bar = None
+    trainer.global_rank = -1
+    scores = trainer.evaluate()
+    assert scores[MetricType.MSE] == pytest.approx(3)
+    assert scores[MetricType.RMSE] == pytest.approx(np.sqrt(3))
+
+
+def test_rmse_uses_only_defined_batch_weights(monkeypatch):
+    runner = evaluator()
+    batches = [{"y": torch.zeros(n, 1, 1)} for n in (1, 2, 1)]
+    monkeypatch.setattr("quito.scripts.evaluate.DataLoader", lambda *args, **kwargs: batches)
+    scores = iter([float("nan"), 2.0, 4.0])
+
+    def eval_step(batch):
+        return {MetricType.RMSE: next(scores), MetricType.MAE: 1.0}, batch["y"]
+
+    runner.model.eval_step = eval_step
+    result = runner.evaluate_user(7, ItemDataset())
+    assert result["n_observed"] == 4
+    assert result["n_undefined_batches"] == {"RMSE": 1}
+    assert result["metrics"]["RMSE"] == pytest.approx(np.sqrt((2 * 2**2 + 4**2) / 3))
+    assert result["metrics"]["MAE"] == 1.0

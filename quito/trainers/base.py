@@ -18,6 +18,7 @@ from tqdm import tqdm
 from torch.utils.tensorboard import SummaryWriter
 
 from quito.config.training import TrainerConfig, StrategyType, OptimizerType, SchedulerType
+from quito.metrics import _batch_metric_mean, _batch_metric_total
 from quito.models.base import BaseModel
 from quito.trainers.ddp import LossWrapper, DistributedEvalSampler
 from quito.utils.distributed import rank_zero_only, select_device
@@ -815,10 +816,8 @@ class BaseTrainer(ABC):
                 continue
             for k, v in loss_dict.items():
                 v = v.item() if torch.is_tensor(v) else v
-                if k not in total_loss_dict:
-                    total_loss_dict[k] = v * batch_size
-                else:
-                    total_loss_dict[k] += v * batch_size
+                weighted = _batch_metric_total(k, v, batch_size)
+                total_loss_dict[k] = total_loss_dict.get(k, 0.0) + weighted
                     
             n_samples += batch_size
             if self.config.save_eval_results_top_k > 0:
@@ -841,8 +840,10 @@ class BaseTrainer(ABC):
                 dist.all_reduce(totals, op=dist.ReduceOp.SUM)
                 total_loss_dict = dict(zip(keys, totals[:-1].tolist()))
                 n_samples = totals[-1].item()
-        total_loss_dict = {k: v / n_samples if n_samples else 0.0
-                           for k, v in total_loss_dict.items()}
+        total_loss_dict = {
+            k: _batch_metric_mean(k, v, n_samples) if n_samples else 0.0
+            for k, v in total_loss_dict.items()
+        }
 
         if self.current_eval_progress_bar is not None:
             self.current_eval_progress_bar.close()
