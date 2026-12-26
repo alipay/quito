@@ -43,6 +43,13 @@ def _masked_mase(y_pred, y_true, x_train, mask, x_mask, sp=1, leak=False):
     return float(numerator / np.maximum(scale, 1e-6))
 
 
+def _metric_input(value: torch.Tensor) -> torch.Tensor:
+    """Keep half-precision reductions and conversions to NumPy in float32."""
+    if value.dtype in (torch.float16, torch.bfloat16):
+        return value.to(device="cpu", dtype=torch.float32)
+    return value.cpu()
+
+
 def cal_score(metric_name: MetricType, y_pred: torch.Tensor, y_true: torch.Tensor, y_mask=None, x_mask=None, **kwargs):
     """
     Calculate evaluation metric score for predictions.
@@ -75,15 +82,19 @@ def cal_score(metric_name: MetricType, y_pred: torch.Tensor, y_true: torch.Tenso
         raise ValueError(f"Metric {metric_name} is not supported.")
 
     # move y_pred, y_true to cpu to have consistency between different model architectures
-    y_pred = y_pred.cpu()
-    y_true = y_true.cpu()
+    y_pred = _metric_input(y_pred)
+    y_true = _metric_input(y_true)
     for k, v in kwargs.items():
         if isinstance(v, torch.Tensor):
-            kwargs[k] = v.cpu()
+            kwargs[k] = _metric_input(v)
 
-    score = metric_fn(y_pred=y_pred, y_true=y_true,
-                      mask=y_mask.cpu() if y_mask is not None else None,
-                      x_mask=x_mask.cpu() if x_mask is not None else None, **kwargs)
+    score = metric_fn(
+        y_pred=y_pred,
+        y_true=y_true,
+        mask=_metric_input(y_mask) if y_mask is not None else None,
+        x_mask=_metric_input(x_mask) if x_mask is not None else None,
+        **kwargs,
+    )
     if isinstance(score, torch.Tensor) or isinstance(score, np.ndarray):
         score = score.item()
     
