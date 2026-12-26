@@ -18,7 +18,7 @@ from tqdm import tqdm
 from torch.utils.tensorboard import SummaryWriter
 
 from quito.config.training import TrainerConfig, StrategyType, OptimizerType, SchedulerType
-from quito.metrics import _batch_metric_mean, _batch_metric_total
+from quito.metrics import _batch_metric_mean, _batch_metric_total, _batch_metric_weight
 from quito.models.base import BaseModel
 from quito.trainers.ddp import LossWrapper, DistributedEvalSampler
 from quito.utils.distributed import rank_zero_only, select_device
@@ -792,7 +792,7 @@ class BaseTrainer(ABC):
         
         self.model.eval()
         total_loss_dict = {}
-        n_samples = 0
+        total_weight = {}
         if self.current_eval_progress_bar is not None:
             self.current_eval_progress_bar.close()
 
@@ -816,10 +816,11 @@ class BaseTrainer(ABC):
                 continue
             for k, v in loss_dict.items():
                 v = v.item() if torch.is_tensor(v) else v
-                weighted = _batch_metric_total(k, v, batch_size)
+                weight = _batch_metric_weight(k, batch, predictions, batch_size)
+                weighted = _batch_metric_total(k, v, weight) if weight else 0.0
                 total_loss_dict[k] = total_loss_dict.get(k, 0.0) + weighted
-                    
-            n_samples += batch_size
+                total_weight[k] = total_weight.get(k, 0) + weight
+
             if self.config.save_eval_results_top_k > 0:
                 save_obj = {}
                 save_obj.update(loss_dict)
@@ -834,14 +835,14 @@ class BaseTrainer(ABC):
                 dist.all_gather_object(rank_keys, list(total_loss_dict))
                 keys = list(dict.fromkeys(k for keys in rank_keys for k in keys))
                 totals = torch.tensor(
-                    [total_loss_dict.get(k, 0.0) for k in keys] + [n_samples],
+                    [total_loss_dict.get(k, 0.0) for k in keys] + [total_weight.get(k, 0) for k in keys],
                     dtype=torch.float64, device=self.device,
                 )
                 dist.all_reduce(totals, op=dist.ReduceOp.SUM)
-                total_loss_dict = dict(zip(keys, totals[:-1].tolist()))
-                n_samples = totals[-1].item()
+                total_loss_dict = dict(zip(keys, totals[:len(keys)].tolist()))
+                total_weight = dict(zip(keys, totals[len(keys):].tolist()))
         total_loss_dict = {
-            k: _batch_metric_mean(k, v, n_samples) if n_samples else 0.0
+            k: _batch_metric_mean(k, v, total_weight[k])
             for k, v in total_loss_dict.items()
         }
 

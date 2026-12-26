@@ -29,7 +29,7 @@ from statistics import mean
 
 from quito.config import AutoConfig
 from quito.config.training import TaskType, ModeType
-from quito.metrics import _batch_metric_mean, _batch_metric_total
+from quito.metrics import _batch_metric_mean, _batch_metric_total, _batch_metric_weight
 from quito.models import AutoModel
 from quito.utils.distributed import setup
 from quito.utils.common import set_seed
@@ -157,8 +157,9 @@ class ModelEvaluator:
                         if not math.isfinite(v):
                             n_undefined[k.name] = n_undefined.get(k.name, 0) + 1
                             continue
-                        v_scaled = _batch_metric_total(k.name, v, n_obs)
-                        total_weight[k.name] += n_obs
+                        weight = _batch_metric_weight(k.name, batch, predictions, n_obs)
+                        v_scaled = _batch_metric_total(k.name, v, weight)
+                        total_weight[k.name] += weight
 
                         if k.name not in total_loss_dict:
                             total_loss_dict[k.name] = v_scaled
@@ -171,9 +172,7 @@ class ModelEvaluator:
             # Average metrics
             avg_metrics = {}
             for k, weight in total_weight.items():
-                avg_metrics[k] = (
-                    _batch_metric_mean(k, total_loss_dict[k], weight) if weight > 0 else float("nan")
-                )
+                avg_metrics[k] = _batch_metric_mean(k, total_loss_dict.get(k, 0.0), weight)
 
             if n_undefined:
                 logging.warning("User %s: undefined metric batches: %s", user_id, n_undefined)
