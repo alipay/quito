@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -41,6 +42,41 @@ def test_incomplete_results(tmp_path, ids):
         _parse(tmp_path, ids)
     with pytest.warns(UserWarning, match='item_ids'):
         _parse(tmp_path, ids, allow_incomplete=True)
+
+
+def test_allow_incomplete_writes_unknown_items_without_group_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = tmp_path / "items.csv"
+    items.write_text("item_id,group_name\n1,HIGH_LOW_HIGH\n")
+    trial = tmp_path / "snaive" / "1024_288_M" / "EVALUATE" / "ver_1"
+    trial.mkdir(parents=True)
+    results = [
+        {"user_id": 1, "metrics": {"mae": 0.5}},
+        {"user_id": 2, "metrics": {"mae": 0.75}},
+    ]
+    (trial / "eval_results_snaive.json").write_text(json.dumps({"final_results": results}))
+    args = [
+        "aggregate_results.py",
+        "--models",
+        "snaive",
+        "--results_dir",
+        str(tmp_path),
+        "--item_csv_path",
+        str(items),
+        "--output_dir",
+        str(tmp_path),
+        "--allow_incomplete",
+    ]
+    monkeypatch.setattr(sys, "argv", args)
+    with pytest.warns(UserWarning, match="item_ids"):
+        _aggregate_results.main()
+
+    output = pd.read_csv(tmp_path / "results_df_1024_288_M.csv").set_index("item_id")
+    labels = ["trend_strength", "seasonal_strength", "forecastability"]
+    assert output.loc[1, labels].tolist() == ["HIGH", "LOW", "HIGH"]
+    assert output.loc[2, labels].isna().all()
+    assert output.loc[2, "mae"] == 0.75
 
 
 @pytest.mark.parametrize('metric', [float('nan'), float('inf'), -float('inf')])
