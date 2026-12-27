@@ -47,17 +47,17 @@ def detect_seasonality_fft(y, min_period=2, max_period=None, peak_threshold=0.1)
     
     # FFT
     fft_vals = np.fft.rfft(y_centered)
-    freqs = np.fft.rfftfreq(L, d=1)
     
     # Magnitude (skip DC component at freq=0)
     magnitudes = np.abs(fft_vals)[1:]
-    valid_freqs = freqs[1:]
     
     if len(magnitudes) == 0:
         return 1
 
     # Only consider frequencies corresponding to period in [min_period, max_period]
-    valid_periods = 1 / valid_freqs
+    # Bin k spans k cycles in L samples. Avoid rounding a boundary
+    # period out of range by taking the reciprocal of a rounded frequency.
+    valid_periods = L / np.arange(1, len(fft_vals))
     valid_mask = (valid_periods >= min_period) & (valid_periods <= max_period)
     
     if not np.any(valid_mask):
