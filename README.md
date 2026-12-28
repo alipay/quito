@@ -1,5 +1,9 @@
 # QuitoBench: A High-Quality Billion-Scale CloudOps Time Series Benchmark
 
+[![arXiv](https://img.shields.io/badge/arXiv-2603.26017-b31b1b.svg)](https://arxiv.org/abs/2603.26017)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-hq--bench%2Fquitobench-yellow)](https://huggingface.co/datasets/hq-bench/quitobench)
+[![Visitors](https://visitor-badge.laobi.icu/badge?page_id=alipay.quito)](https://github.com/alipay/quito)
+
 **QuitoBench** is a comprehensive benchmark for evaluating time series forecasting models on billion-scale CloudOps data. This repository contains the official implementation accompanying the paper:
 
 > **QuitoBench: A High-Quality Billion-Scale CloudOps Time Series Benchmark**  
