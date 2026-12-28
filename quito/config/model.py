@@ -37,6 +37,9 @@ class ModelConfig(BaseConfig):
         model_name (str): Name of the model (e.g., 'PatchTST', 'CrossFormer').
         pretrained_model_name_or_path (Optional[str]): Path to pretrained model.
             If provided, loads from HuggingFace or local path. Defaults to None.
+        loss_space (str): "revin" = current behaviour (loss on RevIN-normalised
+            targets); "data" = de-normalise predictions and compute loss against
+            un-normalised y (the dataset's train-stat-normalised values).
     """
     REGISTRY: ClassVar[Dict[str, Type["ModelConfig"]]] = {}
     
@@ -73,6 +76,7 @@ class ModelConfig(BaseConfig):
     c_out: int = 5 # Output size
 
     checkpoint_path: str = None
+    loss_space: str = "revin"
 
     def validate(self):
         """
@@ -84,7 +88,8 @@ class ModelConfig(BaseConfig):
         Raises:
             ValueError: If any configuration parameter is invalid.
         """
-        pass
+        if self.loss_space not in ("revin", "data"):
+            raise ValueError('loss_space must be "revin" or "data"')
     
     @classmethod
     def get_default_config(cls, model_name: str) -> "ModelConfig":
@@ -267,6 +272,7 @@ class TiRexModelConfig(ModelConfig):
     backend: str = "torch"
 
     def validate(self):
+        super().validate()
         if self.backend not in ("torch", "cuda"):
             raise ValueError('backend must be "torch" or "cuda"')
 
@@ -444,6 +450,7 @@ class PyraFormerModelConfig(ModelConfig):
         """
         if isinstance(self.window_size, str):
             self.window_size = [int(x) for x in self.window_size.split(',')]
+        super().__post_init__()
 
 
 @dataclass
