@@ -19,6 +19,22 @@ def test_zero_threshold_still_requires_in_band_energy() -> None:
     assert detect_seasonality_fft(signal, min_period=3, max_period=8, peak_threshold=0) == 1
 
 
+@pytest.mark.parametrize(
+    "length, period, minimum, maximum",
+    [(33, 3, 3, 8), (98, 49, 2, 49), (77, 7, 7, 7)],
+)
+def test_inclusive_period_boundaries(length: int, period: int, minimum: int, maximum: int) -> None:
+    """An exact FFT bin on either period boundary must remain eligible."""
+    signal = np.sin(2 * np.pi * np.arange(length) / period)
+    assert detect_seasonality_fft(signal, min_period=minimum, max_period=maximum) == period
+
+
+def test_out_of_band_period_is_not_rounded_into_range() -> None:
+    """A 3.25-sample period lies outside a band ending at three."""
+    signal = np.sin(2 * np.pi * np.arange(26) / 3.25)
+    assert detect_seasonality_fft(signal, min_period=2, max_period=3) == 1
+
+
 @pytest.mark.parametrize("scale", [1.0, 1e-14])
 def test_small_periodic_signal_keeps_its_period(scale: float) -> None:
     """The fallback should not depend on an absolute amplitude cutoff."""
