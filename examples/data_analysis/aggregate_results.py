@@ -167,9 +167,11 @@ def main():
     for metric in metric_names:
         final_df[f'{metric}_rank'] = final_df.groupby(['item_id'])[metric].rank(ascending=True)
 
-    final_df['trend_strength'] = final_df['group_name'].apply(lambda x: x.split('_')[0])
-    final_df['seasonal_strength'] = final_df['group_name'].apply(lambda x: x.split('_')[1])
-    final_df['forecastability'] = final_df['group_name'].apply(lambda x: x.split('_')[2])
+    # Unknown items retained by --allow_incomplete have no group metadata.
+    groups = final_df["group_name"]
+    final_df["trend_strength"] = groups.map(lambda x: x.split("_")[0], na_action="ignore")
+    final_df["seasonal_strength"] = groups.map(lambda x: x.split("_")[1], na_action="ignore")
+    final_df["forecastability"] = groups.map(lambda x: x.split("_")[2], na_action="ignore")
 
     if not os.path.exists(args.output_dir):
         os.makedirs(args.output_dir)
