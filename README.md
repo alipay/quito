@@ -507,15 +507,17 @@ python examples/data_analysis/create_data.py
 
 If you use QuitoBench in your research, please cite:
 
-<!-- ```bibtex
-@article{quitobench2024,
-  title={QuitoBench: A High-Quality Billion-Scale CloudOps Time Series Benchmark},
-  author={Alipay Research Team},
-  year={2024},
-  journal={arXiv preprint},
-  url={https://github.com/alipay/quito-10b}
+```bibtex
+@article{xue2026quitobench,
+  title   = {{QuitoBench}: A High-Quality Open Time Series Forecasting Benchmark},
+  author  = {Xue, Siqiao and Zhu, Zhaoyang and Zhang, Wei and
+             Cai, Rongyao and Wang, Rui and
+             Mu, Yixiang and Zhou, Fan and Li, Jianguo and Di, Peng and Yu, Hang},
+  journal = {arXiv preprint arXiv:2603.26017},
+  year    = {2026},
+  url     = {https://arxiv.org/abs/2603.26017}
 }
-``` -->
+```
 
 ## License
 
