@@ -299,3 +299,81 @@ def test_rmse_uses_only_defined_batch_weights(monkeypatch):
     assert result["n_undefined_batches"] == {"RMSE": 1}
     assert result["metrics"]["RMSE"] == pytest.approx(np.sqrt((2 * 2**2 + 4**2) / 3))
     assert result["metrics"]["MAE"] == 1.0
+
+
+@pytest.mark.parametrize("batch_size", [1, 2, 3])
+@pytest.mark.parametrize("masked", [False, True])
+def test_percentage_metrics_use_only_eligible_points(batch_size, masked):
+    class Dataset(ItemDataset):
+        def __getitem__(self, index):
+            # The first column is history, not part of the two-step forecast.
+            targets = [[9., 0., 0.], [9., 1., 0.], [9., 1., 1.]]
+            batch = {"y": torch.tensor(targets[index]).reshape(-1, 1)}
+            if masked:
+                batch["y_mask"] = torch.tensor([1., 1., float(index != 2)]).reshape(-1, 1)
+            return batch
+
+    class Model(nn.Module):
+        def eval_step(self, batch):
+            y = batch["y"][:, -2:]
+            # A nonzero forecast for a zero target contributes to SMAPE only.
+            pred = ((y[:, :1] != 0) & (y[:, -1:] == 0)).expand_as(y).float()
+            mask = batch["y_mask"][:, -2:] if masked else None
+            return {
+                MetricType.MAPE: MAPE(pred, y, mask),
+                MetricType.SMAPE: SMAPE(pred, y, mask),
+            }, pred
+
+    runner = evaluator()
+    runner.model = Model()
+    runner.batch_size = batch_size
+    result = runner.evaluate_user(7, Dataset())
+    mape = 100 * (1 / 2 if masked else 2 / 3)
+    smape = 200 * (2 / 3 if masked else 3 / 4)
+    assert result["metrics"]["MAPE"] == pytest.approx(mape)
+    assert result["metrics"]["SMAPE"] == pytest.approx(smape)
+
+    trainer = NaiveTrainer.__new__(NaiveTrainer)
+    trainer.model = Model()
+    trainer.eval_dataloader = torch.utils.data.DataLoader(Dataset(), batch_size=batch_size)
+    trainer.config = SimpleNamespace(sync_score=False, save_eval_results_top_k=0)
+    trainer.current_eval_progress_bar = None
+    trainer.global_rank = -1
+    scores = trainer.evaluate()
+    assert scores[MetricType.MAPE] == pytest.approx(mape)
+    assert scores[MetricType.SMAPE] == pytest.approx(smape)
+
+
+def test_percentage_metrics_pool_separate_counts_across_ranks(monkeypatch):
+    import quito.trainers.base as base
+
+    class Model(nn.Module):
+        def eval_step(self, batch):
+            y = batch["y"]
+            pred = torch.ones_like(y)
+            return {MetricType.MAPE: MAPE(pred, y), MetricType.SMAPE: SMAPE(pred, y)}, pred
+
+    trainer = NaiveTrainer.__new__(NaiveTrainer)
+    trainer.model = Model()
+    trainer.eval_dataloader = [{"y": torch.zeros(1, 2, 1)}]
+    trainer.config = SimpleNamespace(sync_score=True, save_eval_results_top_k=0)
+    trainer.current_eval_progress_bar = None
+    trainer.world_size = 2
+    trainer.global_rank = 1
+    trainer.device = "cpu"
+
+    def gather_keys(output, keys):
+        output[:] = [keys, keys]
+
+    def reduce_totals(totals, op):
+        # This rank has no nonzero target but two nonzero forecasts.
+        torch.testing.assert_close(totals, totals.new_tensor([0., 400., 0., 2.]))
+        # The other rank has two perfect nonzero forecasts.
+        totals += totals.new_tensor([0., 0., 2., 2.])
+
+    monkeypatch.setattr(base.dist, "is_initialized", lambda: True)
+    monkeypatch.setattr(base.dist, "all_gather_object", gather_keys)
+    monkeypatch.setattr(base.dist, "all_reduce", reduce_totals)
+    scores = trainer.evaluate()
+    assert scores[MetricType.MAPE] == pytest.approx(0.)
+    assert scores[MetricType.SMAPE] == pytest.approx(100.)

@@ -12,6 +12,22 @@ def _is_rmse(metric: MetricType | str) -> bool:
     return metric in (MetricType.RMSE, MetricType.RMSE.name, MetricType.RMSE.value)
 
 
+def _batch_metric_weight(metric, batch, predictions, default: int) -> int:
+    """Count the forecast points used by each percentage metric."""
+    if metric not in (MetricType.MAPE, MetricType.SMAPE, "MAPE", "SMAPE", "mape", "smape"):
+        return default
+    if predictions is None or "y" not in batch:
+        return default
+    horizon = predictions.shape[1]
+    target = batch["y"][:, -horizon:, ...]
+    eligible = target != 0
+    if metric in (MetricType.SMAPE, "SMAPE", "smape"):
+        eligible = eligible | (predictions.to(target.device) != 0)
+    if batch.get("y_mask") is not None:
+        eligible = eligible & (batch["y_mask"][:, -horizon:, ...] > 0)
+    return int(eligible.sum().item())
+
+
 def _batch_metric_total(metric: MetricType | str, score: float, weight: int) -> float:
     """Accumulate RMSE in squared-error space across batches and ranks."""
     return (float(score) ** 2 if _is_rmse(metric) else score) * weight
@@ -19,6 +35,9 @@ def _batch_metric_total(metric: MetricType | str, score: float, weight: int) -> 
 
 def _batch_metric_mean(metric: MetricType | str, total: float, weight: int) -> float:
     """Take the square root only after pooling all observed errors."""
+    if not weight:
+        # SMAPE defines an all-zero forecast and target as a perfect match.
+        return 0.0 if metric in (MetricType.SMAPE, "SMAPE", "smape") else float("nan")
     mean = total / weight
     return math.sqrt(mean) if _is_rmse(metric) else mean
 
