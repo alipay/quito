@@ -450,6 +450,7 @@ class TimeSeriesModel(BaseModel):
         Returns:
             torch.Tensor: Scalar loss tensor.
         """
+        loss_target = y
         # norm
         if self.use_revin:
             means = x.mean(1, keepdim=True).detach() # N, 1, C
@@ -460,14 +461,20 @@ class TimeSeriesModel(BaseModel):
             y = y - means
             y /= stdev
 
+        data_loss = self.use_revin and getattr(self.config, "loss_space", "revin") == "data"
+        if not data_loss:
+            loss_target = y
+
         # construct decoder input for encoder-decoder framework
         x, y_in, x_mark, y_mark = self._construct_model_input(x, y, x_mark, y_mark)
         y_pred = self.forward(x=x, y=y_in, x_mark=x_mark, y_mark=y_mark, **kwargs)
+        if data_loss:
+            y_pred = y_pred * stdev + means
 
         y_mask = kwargs.get("y_mask")
         if y_mask is not None:
             y_mask = y_mask[:, -self.forecast_horizon:, :]
-        return masked_loss(self.loss_fn, y_pred, y[:, -self.forecast_horizon:, :], y_mask)
+        return masked_loss(self.loss_fn, y_pred, loss_target[:, -self.forecast_horizon:, :], y_mask)
 
 
     def predict(self, x: torch.Tensor, y: torch.Tensor = None, x_mark: torch.Tensor = None, y_mark: torch.Tensor = None, **kwargs) -> torch.Tensor:
