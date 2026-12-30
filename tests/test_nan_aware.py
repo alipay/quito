@@ -10,7 +10,7 @@ from quito.config.data import DatasetConfig, Features, Freq
 from quito.config.evaluation import MetricType
 from quito.config.training import ModeType
 from quito.datasets import TimeSeriesDataset
-from quito.metrics import MAE, MSE, MAPE, SMAPE, MASE, MASE_LEAK, SMASE
+from quito.metrics import MAE, MSE, MAPE, SMAPE, MASE, MASE_LEAK, SMASE, WAPE, cal_score
 from quito.models.base import masked_loss
 from quito.scripts.evaluate import ModelEvaluator, CheckpointResultsError, aggregate_checkpoint_results
 from quito.trainers.trainers import NaiveTrainer
@@ -344,6 +344,48 @@ def test_percentage_metrics_use_only_eligible_points(batch_size, masked):
     assert scores[MetricType.SMAPE] == pytest.approx(smape)
 
 
+@pytest.mark.parametrize("batch_size", [1, 2, 3])
+@pytest.mark.parametrize("keep_quantile_dim", [True, False])
+def test_wape_pools_zero_volume_batches_and_excludes_history(
+    batch_size: int, keep_quantile_dim: bool
+) -> None:
+    class Dataset(ItemDataset):
+        def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
+            target = [[9.0, 0.0, 0.0], [9.0, -2.0, 0.0], [9.0, 0.5, float("nan")]]
+            y = torch.tensor(target[index]).reshape(-1, 1)
+            return {"y": y, "y_mask": torch.isfinite(y)}
+
+    class Model(nn.Module):
+        def eval_step(self, batch: dict) -> tuple[dict, torch.Tensor]:
+            y = batch["y"][:, -2:]
+            pred = torch.ones_like(y)
+            score = cal_score(MetricType.WAPE, pred, y, y_mask=batch["y_mask"][:, -2:])
+            return {MetricType.WAPE: score}, pred.unsqueeze(-1) if keep_quantile_dim else pred
+
+    # Absolute error 2 + 4 + 0.5, absolute target volume 0 + 2 + 0.5.
+    runner = evaluator()
+    runner.model = Model()
+    runner.batch_size = batch_size
+    result = runner.evaluate_user(7, Dataset())
+    assert result["metrics"]["WAPE"] == pytest.approx(260.0)
+    assert result["n_undefined_batches"] == {}
+
+    trainer = NaiveTrainer.__new__(NaiveTrainer)
+    trainer.model = Model()
+    trainer.eval_dataloader = torch.utils.data.DataLoader(Dataset(), batch_size=batch_size)
+    trainer.config = SimpleNamespace(sync_score=False, save_eval_results_top_k=0)
+    trainer.current_eval_progress_bar = None
+    trainer.global_rank = -1
+    assert trainer.evaluate()[MetricType.WAPE] == pytest.approx(260.0)
+
+
+def test_wape_zero_volume_and_low_precision() -> None:
+    values = torch.full((2, 512, 64), 2.0, dtype=torch.float16)
+    assert cal_score(MetricType("wape"), values + 1, values) == pytest.approx(50.0)
+    assert np.isnan(WAPE(values, torch.zeros_like(values)))
+    assert np.isnan(WAPE(values, values, mask=torch.zeros_like(values)))
+
+
 def test_percentage_metrics_pool_separate_counts_across_ranks(monkeypatch):
     import quito.trainers.base as base
 
@@ -351,7 +393,11 @@ def test_percentage_metrics_pool_separate_counts_across_ranks(monkeypatch):
         def eval_step(self, batch):
             y = batch["y"]
             pred = torch.ones_like(y)
-            return {MetricType.MAPE: MAPE(pred, y), MetricType.SMAPE: SMAPE(pred, y)}, pred
+            return {
+                MetricType.MAPE: MAPE(pred, y),
+                MetricType.SMAPE: SMAPE(pred, y),
+                MetricType.WAPE: WAPE(pred, y),
+            }, pred
 
     trainer = NaiveTrainer.__new__(NaiveTrainer)
     trainer.model = Model()
@@ -367,9 +413,9 @@ def test_percentage_metrics_pool_separate_counts_across_ranks(monkeypatch):
 
     def reduce_totals(totals, op):
         # This rank has no nonzero target but two nonzero forecasts.
-        torch.testing.assert_close(totals, totals.new_tensor([0., 400., 0., 2.]))
+        torch.testing.assert_close(totals, totals.new_tensor([0., 400., 200., 0., 2., 0.]))
         # The other rank has two perfect nonzero forecasts.
-        totals += totals.new_tensor([0., 0., 2., 2.])
+        totals += totals.new_tensor([0., 0., 0., 2., 2., 2.])
 
     monkeypatch.setattr(base.dist, "is_initialized", lambda: True)
     monkeypatch.setattr(base.dist, "all_gather_object", gather_keys)
@@ -377,3 +423,4 @@ def test_percentage_metrics_pool_separate_counts_across_ranks(monkeypatch):
     scores = trainer.evaluate()
     assert scores[MetricType.MAPE] == pytest.approx(0.)
     assert scores[MetricType.SMAPE] == pytest.approx(100.)
+    assert scores[MetricType.WAPE] == pytest.approx(100.)

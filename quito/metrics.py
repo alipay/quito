@@ -33,7 +33,45 @@ def _batch_metric_total(metric: MetricType | str, score: float, weight: int) -> 
     return (float(score) ** 2 if _is_rmse(metric) else score) * weight
 
 
-def _batch_metric_mean(metric: MetricType | str, total: float, weight: int) -> float:
+def _wape_totals(
+    y_pred: torch.Tensor, y_true: torch.Tensor, mask: torch.Tensor | None
+) -> tuple[float, float]:
+    """Pool absolute errors and target magnitudes, including errors at zero targets."""
+    actual = y_true.double()
+    forecast = y_pred.to(device=actual.device, dtype=actual.dtype)
+    if mask is not None:
+        observed = mask.to(actual.device) > 0
+        actual, forecast = actual[observed], forecast[observed]
+    return 100.0 * (forecast - actual).abs().sum().item(), actual.abs().sum().item()
+
+
+def _batch_metric_parts(
+    metric: MetricType | str,
+    score: float,
+    batch: dict,
+    predictions: torch.Tensor | None,
+    default: int,
+) -> tuple[float, float]:
+    """Return additive numerator and denominator for evaluation and distributed reduction."""
+    if metric in (MetricType.WAPE, "WAPE", "wape"):
+        # Even a batch with undefined WAPE can contribute nonzero absolute error.
+        if predictions is None:
+            raise ValueError("WAPE aggregation requires point predictions")
+        horizon = predictions.shape[1]
+        target = batch["y"][:, -horizon:, ...]
+        # TSTransformer retains its singleton output quantile dimension.
+        if predictions.ndim == target.ndim + 1 and predictions.shape[-1] == 1:
+            predictions = predictions.squeeze(-1)
+        mask = batch.get("y_mask")
+        if mask is not None:
+            mask = mask[:, -horizon:, ...]
+        return _wape_totals(predictions, target, mask)
+    weight = _batch_metric_weight(metric, batch, predictions, default)
+    total = _batch_metric_total(metric, score, weight) if weight else 0.0
+    return total, weight
+
+
+def _batch_metric_mean(metric: MetricType | str, total: float, weight: float) -> float:
     """Take the square root only after pooling all observed errors."""
     if not weight:
         # SMAPE defines an all-zero forecast and target as a perfect match.
@@ -285,6 +323,14 @@ def _mean_absolute_scaled_error(
 
     return loss.item()
 
+def WAPE(
+    y_pred: torch.Tensor, y_true: torch.Tensor, mask: torch.Tensor | None = None, **kwargs
+) -> float:
+    """Weighted absolute percentage error, undefined for zero total observed volume."""
+    total, volume = _wape_totals(y_pred, y_true, mask)
+    return _batch_metric_mean(MetricType.WAPE, total, volume)
+
+
 def MAPE(y_pred: torch.Tensor, y_true: torch.Tensor, mask=None, x_mask=None, **kwargs):
     """
     Calculate Mean Absolute Percentage Error (MAPE).
@@ -491,6 +537,7 @@ METRIC_MAPPING = {
     MetricType.MASE: MASE,
     MetricType.MASE_LEAK: MASE_LEAK,
     MetricType.MAPE: MAPE,
+    MetricType.WAPE: WAPE,
     MetricType.SMAPE: SMAPE,
     MetricType.RMSE: RMSE,
     MetricType.SMASE: SMASE,

@@ -29,7 +29,7 @@ from statistics import mean
 
 from quito.config import AutoConfig
 from quito.config.training import TaskType, ModeType
-from quito.metrics import _batch_metric_mean, _batch_metric_total, _batch_metric_weight
+from quito.metrics import _batch_metric_mean, _batch_metric_parts
 from quito.models import AutoModel
 from quito.utils.distributed import setup
 from quito.utils.common import set_seed
@@ -154,11 +154,10 @@ class ModelEvaluator:
                     # Accumulate losses
                     for k, v in loss_dict.items():
                         v = v.item() if torch.is_tensor(v) else v
-                        if not math.isfinite(v):
+                        if k.name != "WAPE" and not math.isfinite(v):
                             n_undefined[k.name] = n_undefined.get(k.name, 0) + 1
                             continue
-                        weight = _batch_metric_weight(k.name, batch, predictions, n_obs)
-                        v_scaled = _batch_metric_total(k.name, v, weight)
+                        v_scaled, weight = _batch_metric_parts(k.name, v, batch, predictions, n_obs)
                         total_weight[k.name] += weight
 
                         if k.name not in total_loss_dict:

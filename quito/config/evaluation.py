@@ -21,6 +21,7 @@ class MetricType(Enum):
     - MASE: Mean Absolute Scaled Error (uses in-sample naive baseline)
     - MASE_LEAK: MASE with leaky baseline (uses lagged future values)
     - MAPE: Mean Absolute Percentage Error
+    - WAPE: Weighted Absolute Percentage Error
     - SMAPE: Symmetric Mean Absolute Percentage Error
     - SMASE: Smart MASE with automatic seasonality detection
     
@@ -35,5 +36,6 @@ class MetricType(Enum):
     MASE = 'mase' # in-sample baseline version of MASE
     MASE_LEAK = 'mase_leak' # leakage version of MASE (use lagged future values as baseline)
     MAPE = 'mape'
+    WAPE = 'wape'
     SMAPE = 'smape'
     SMASE = 'smase'
