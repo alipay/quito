@@ -312,6 +312,13 @@ QuitoBench uses the following metrics for comprehensive evaluation:
 - **MASE** (Mean Absolute Scaled Error): Scale-independent metric
 - **MAPE** (Mean Absolute Percentage Error): Percentage-based error
 - **SMAPE** (Symmetric MAPE): Symmetric percentage error
+- **WAPE** (Weighted Absolute Percentage Error): Add `wape` to
+  `training.eval_metrics` to compute `100 * sum(abs(forecast - actual)) / sum(abs(actual))`
+  over observed forecast points. A nonzero prediction during a zero-load interval
+  contributes to the error. The evaluator pools the sums across batches for each
+  trace, and distributed validation pools them across ranks before dividing.
+  If all observed targets are zero, WAPE is undefined and the checkpoint's
+  non-finite metric check rejects it.
 - **MASE-Leak**: MASE with leakage considerations
 
 ## Data Format

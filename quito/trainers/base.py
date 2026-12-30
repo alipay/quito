@@ -18,7 +18,7 @@ from tqdm import tqdm
 from torch.utils.tensorboard import SummaryWriter
 
 from quito.config.training import TrainerConfig, StrategyType, OptimizerType, SchedulerType
-from quito.metrics import _batch_metric_mean, _batch_metric_total, _batch_metric_weight
+from quito.metrics import _batch_metric_mean, _batch_metric_parts
 from quito.models.base import BaseModel
 from quito.trainers.ddp import LossWrapper, DistributedEvalSampler
 from quito.utils.distributed import rank_zero_only, select_device
@@ -816,8 +816,7 @@ class BaseTrainer(ABC):
                 continue
             for k, v in loss_dict.items():
                 v = v.item() if torch.is_tensor(v) else v
-                weight = _batch_metric_weight(k, batch, predictions, batch_size)
-                weighted = _batch_metric_total(k, v, weight) if weight else 0.0
+                weighted, weight = _batch_metric_parts(k, v, batch, predictions, batch_size)
                 total_loss_dict[k] = total_loss_dict.get(k, 0.0) + weighted
                 total_weight[k] = total_weight.get(k, 0) + weight
 
