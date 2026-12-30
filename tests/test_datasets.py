@@ -63,6 +63,23 @@ def test_aligned_items_preserve_splits_and_bytes(monkeypatch, tmp_path, string_i
         assert dataset.id_mask[:, 0, 0].tolist() == frame['item_id'].unique().tolist()
 
 
+def test_time_features_only_process_the_shared_split(monkeypatch, tmp_path):
+    frame = _frame(string_ids=True).sample(frac=1, random_state=9)
+    processed = []
+    original = TimeSeriesDataset._process_time_features
+
+    def record_times(self, timestamps):
+        processed.extend(timestamps)
+        return original(self, timestamps)
+
+    monkeypatch.setattr(TimeSeriesDataset, '_process_time_features', record_times)
+    dataset = _load(frame, monkeypatch, tmp_path, mode=ModeType.TEST)
+    # One shared calendar, including the 12 context hours before the cutoff.
+    expected = pd.date_range('2024-01-07 04:00:00', periods=52, freq='h')
+    assert processed == expected.tolist()
+    assert dataset.time_features.shape == (52, 4)
+
+
 @pytest.mark.parametrize('string_ids', [False, True])
 @pytest.mark.parametrize('problem', ['shifted', 'shorter', 'missing_cutoff'])
 def test_rejects_invalid_item_timestamps(monkeypatch, tmp_path, string_ids, problem):
