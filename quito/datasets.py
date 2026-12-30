@@ -448,7 +448,6 @@ class TimeSeriesDataset(Dataset):
             id_mask = id_mask.reshape(n_ids, n_rows_per_id, 1) # (N_ids, n_rows, 1), this is a mask for the ids
             id_mask = np.repeat(id_mask, n_cols, axis=-1)
 
-        ts_series = df_sorted[self.date_col] # (n_rows, 1)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             mean = np.nanmean(data[:, :train_size, :], axis=1, keepdims=True)
@@ -462,9 +461,6 @@ class TimeSeriesDataset(Dataset):
         for t in range(n_rows_per_id):
             previous = np.where(obs[:, t, :], data[:, t, :], previous)
             data[:, t, :] = previous
-        # Time features
-        time_features = self._process_time_features(ts_series) # L * n_ids, num_time_features
-        time_features = time_features.reshape(n_ids, n_rows_per_id, -1)
         # select the appropriate data according to mode
         if self.mode == ModeType.TRAIN:
             border_s, border_e = 0, train_size
@@ -475,7 +471,9 @@ class TimeSeriesDataset(Dataset):
 
         data = data[:, border_s:border_e, :]
         obs = obs[:, border_s:border_e, :]
-        time_features = time_features[0, border_s:border_e, :] # just use the first time features, because other ids have same time features
+        # All items were checked against the same timeline above. Extract only
+        # this split's calendar, including its input context, once for all IDs.
+        time_features = self._process_time_features(reference_times.iloc[border_s:border_e])
         if id_mask is not None:
             id_mask = id_mask[:, border_s:border_e, :]
 
