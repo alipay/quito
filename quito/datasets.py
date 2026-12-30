@@ -1,6 +1,7 @@
 """
 Datasets for time series data in QUITO library.
 """
+from copy import copy
 import logging
 import warnings
 import torch
@@ -481,6 +482,8 @@ class TimeSeriesDataset(Dataset):
 
         # # reshape the data according to features
         if self.features == Features.S:
+            mean = rearrange(mean, 'n l c -> (n c) l 1')
+            std = rearrange(std, 'n l c -> (n c) l 1')
             obs = rearrange(obs, 'n l c -> (n c) l 1')
             data = rearrange(data, 'n l c -> (n c) l 1') # (N * C) l 1
             if id_mask is not None:
@@ -513,11 +516,24 @@ class TimeSeriesDataset(Dataset):
 
         assert self.id_mask.shape == self.data.shape
 
-        mask = self.id_mask == user_id
-        shape = (-1, self.data.shape[1], self.data.shape[-1])
-        self.data = self.data[mask].reshape(shape)
-        self.obs_mask = self.obs_mask[mask].reshape(shape)
-        self.id_mask = self.id_mask[mask].reshape(shape)
+        # Each series has one item ID, repeated across time and channels.
+        # Boolean indexing copies just the selected rows, even for read-only
+        # arrays supplied by the Ray object store.
+        rows = self.id_mask[:, 0, 0] == user_id
+        self.data = self.data[rows]
+        self.obs_mask = self.obs_mask[rows]
+        self.id_mask = self.id_mask[rows]
+        self.mean = self.mean[rows]
+        self.std = self.std[rows]
+
+    def for_user(self, user_id: Union[int, str]) -> "TimeSeriesDataset":
+        """Return an independent set of evaluation arrays for one item."""
+        selected = copy(self)
+        # Only the driver needs the full DataFrame to enumerate users.
+        selected._df = None
+        selected.select_user_data(user_id)
+        selected.time_features = self.time_features.copy()
+        return selected
         
     def get_all_ids(self):
         if self._df is not None and 'item_id' in self._df.columns:
