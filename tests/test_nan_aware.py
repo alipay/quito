@@ -178,6 +178,54 @@ def evaluator():
     return obj
 
 
+@pytest.mark.parametrize("features", [Features.M, Features.S])
+def test_selected_user_round_trip_and_isolation(tmp_path, monkeypatch, features):
+    df = frame()
+    df.loc[df.item_id == 1, ["a", "b", "c"]] += [10.0, 30.0, 90.0]
+    ds = load(df, monkeypatch, tmp_path, features=features, cleanup=False)
+    original = ds.data.copy()
+    raw = df.loc[df.item_id == 1, ["a", "b", "c"]].to_numpy()[:180]
+    if features == Features.S:
+        raw = raw.T[:, :, None]
+    else:
+        raw = raw[None, :, :]
+
+    selected = ds.for_user(1)
+    assert selected.data.shape == raw.shape
+    assert selected.inverse_transform(selected.data).shape == raw.shape
+    np.testing.assert_allclose(selected.inverse_transform(selected.data), raw, atol=1e-6)
+    assert selected.id_mask.shape == selected.obs_mask.shape == raw.shape
+    assert np.all(selected.id_mask == 1)
+    assert selected._df is None
+    selected.data[:] = 0
+    selected.obs_mask[:] = False
+    selected.mean[:] = 0
+    np.testing.assert_array_equal(ds.data, original)
+    assert ds.obs_mask.all()
+    assert ds.get_all_ids() == [0, 1]
+    ds.select_user_data(1)
+    np.testing.assert_allclose(ds.inverse_transform(ds.data), raw, atol=1e-6)
+
+
+def test_evaluate_user_avoids_copying_the_population(tmp_path, monkeypatch):
+    ds = load(frame(), monkeypatch, tmp_path, cleanup=False)
+    ds.data.setflags(write=False)
+    ds.obs_mask.setflags(write=False)
+    reference = evaluator().evaluate_user(1, ds)
+
+    def reject_copy(self, memo):
+        raise AssertionError("deep-copied the entire evaluation dataset")
+
+    monkeypatch.setattr(TimeSeriesDataset, "__deepcopy__", reject_copy, raising=False)
+    for user_id in (1, 0, 1):
+        result = evaluator().evaluate_user(user_id, ds)
+        assert "error" not in result
+        assert result["n_samples"] > 0
+        if user_id == 1:
+            assert result["metrics"] == reference["metrics"]
+    assert ds.data.shape == (2, 180, 3)
+
+
 class SimpleNamespaceKey:
     name = 'MAE'
 

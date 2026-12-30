@@ -33,7 +33,7 @@ from quito.metrics import _batch_metric_mean, _batch_metric_total, _batch_metric
 from quito.models import AutoModel
 from quito.utils.distributed import setup
 from quito.utils.common import set_seed
-from quito.datasets import load_datasets
+from quito.datasets import TimeSeriesDataset, load_datasets
 from quito.protocol import check_benchmark_protocol
 
 # Add parent directory to path
@@ -117,10 +117,12 @@ class ModelEvaluator:
         """
         try:
             start_time = time.time()
-            # get data
-            dataset = deepcopy(dataset)
-            # modify dataset inplace to create user-specific dataset
-            dataset.select_user_data(user_id)
+            if type(dataset) is TimeSeriesDataset:
+                dataset = dataset.for_user(user_id)
+            else:
+                # Custom datasets may mutate their own buffers during selection.
+                dataset = deepcopy(dataset)
+                dataset.select_user_data(user_id)
             # Create dataloader
             dl = DataLoader(
                 dataset,
